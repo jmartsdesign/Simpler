@@ -64,7 +64,10 @@ def _sig(st, cam):
     from . import rain, snow
     sh = (rain.SH["meta"] or {}).get("file") if st["outdoor"] else None
     r = lambda v: tuple(round(float(x), 2) for x in v)
-    return repr((sorted(st.items()), r(cam["pos"]), r(cam["target"]), round(cam["aspect"], 2), round(cam["lens"], 1), sh))
+    from .raindrops import _hit_sig
+    # (08/12: and what the flakes are kept out of - a car moved, the flakes again)
+    return repr((sorted(st.items()), r(cam["pos"]), r(cam["target"]), round(cam["aspect"], 2), round(cam["lens"], 1), sh,
+                 _hit_sig()))
 
 
 def _waves(rng, n, scale):
@@ -130,6 +133,8 @@ def generate(st, cam):
     # flakes under roofs, porches, trees: none (the shelter map of the rain)
     if st["outdoor"]:
         P, d = _outdoor(P, d)
+    k = _not_inside(P, cam, st["far"])
+    P, d = P[k], d[k]
     n = len(P)
     # sizes: 1-12 mm across, mostly small; farther ones bigger (their share of the picture stays)
     r0 = (0.0006 + 0.0045 * st["size"] ** 1.3) * math.sqrt(scale)
@@ -147,6 +152,25 @@ def generate(st, cam):
             V[:, ax] += g * (0.45 if ax == 2 else 1.0) * _waves(rng, 5, 4.0 + 2.0 * ax)(P)
         V *= (1.0 + 0.6 * st["gust"] * rng.uniform(-1, 1, (n, 1)))   # (single flakes faster or slower)
     return P.astype(np.float32), rad.astype(np.float32), V.astype(np.float32)
+
+
+def _not_inside(P, cam, far):
+    """(08/12) The flakes not inside or under what the weather hits near the camera - as the raindrops
+    (raindrops._surface: every visible mesh seen from above, also those that do not shelter, a car). Before, only the
+    shelter map kept them out: a car had snow falling inside it (Luca: «i fiocchi non penetrino negli oggetti»)."""
+    import numpy as np
+    from .raindrops import _surface, SPLASH_FAR
+    try:
+        H, m = _surface(cam, min(SPLASH_FAR, far))
+        j = np.floor((P[:, 0] - m["x0"]) / m["cell"]).astype(np.int64)
+        i = np.floor((P[:, 1] - m["y0"]) / m["cell"]).astype(np.int64)
+        ins = (i >= 0) & (i < m["n"]) & (j >= 0) & (j < m["n"])
+        top = np.full(len(P), -np.inf)
+        top[ins] = H[i[ins], j[ins]]
+        return ~(P[:, 2] < top)
+    except Exception as exc:
+        log(f"SIMPLER_SNOW flakes under surfaces: {exc}")
+        return np.ones(len(P), bool)
 
 
 _FILLED = {"file": None, "arr": None}
@@ -339,7 +363,8 @@ def due():
         return True
     if not F.get("active"):
         return False
-    return _camkey() != F.get("camkey") or (rain.SH["meta"] or {}).get("file") != F.get("shrev")
+    return (_camkey() != F.get("camkey") or (rain.SH["meta"] or {}).get("file") != F.get("shrev")
+            or rain._STATE["changes"] != F.get("geo"))       # (08/12: an object moved - the flakes out of it again)
 
 
 def update(force=False):
@@ -350,6 +375,7 @@ def update(force=False):
     F["dirty"] = False
     F["camkey"] = _camkey()
     F["shrev"] = (rain.SH["meta"] or {}).get("file")
+    F["geo"] = rain._STATE["changes"]
     st = settings()
     F["active"] = st is not None
     if st is None:

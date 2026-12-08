@@ -1,0 +1,10 @@
+SIMPLER 1.79.4  —  in preparazione
+===================================
+
+Correzioni e piccole migliorie.
+
+- Corretto: in una scena con ecosistemi o distribuzioni il cambio di Ambiente (un preset come Alba o Tramonto, il sole, il cielo) poteva restare minuti su «Aggiornamento dell'ambiente». Il calcolo dell'altezza del suolo esaminava tutte le copie delle piante; ora guarda solo i pavimenti, e il cambio torna immediato.
+- Novità: durante un cambio di Ambiente la barra dice il passo in corso (cielo, sole, suolo, nebbia, nuvole…), e nelle altre attese dice che cosa sta facendo Simpler.
+- Novità: la vista in tempo reale regola da sola l'esposizione quando l'immagine è troppo chiara.
+- Corretto: i coni verdi che segnano i pezzi in arrivo di una distribuzione erano enormi sui pezzi piccoli visti da vicino; ora hanno sempre la stessa misura sullo schermo.
+- Corretto: in «Ottimizza poligoni» alcuni modelli sembravano mezzi trasparenti nella finestra del confronto; ora si vedono pieni come nella scena.

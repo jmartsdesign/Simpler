@@ -208,6 +208,25 @@ def render_phase(phase, detail="", fraction=None):
         _state.update(phase=phase, detail=detail or "", fraction=None if fraction is None else max(0.0, min(1.0, float(fraction))))
 
 
+def claim(task, phase=""):
+    """(1.79.4, from DEV 1.85.5) begin, unless another long command already shows its progress (then its words stay): True when this
+    one owns the progress (and must end it)."""
+    with _lock:
+        if _state["active"]:
+            return False
+    begin(task, phase)
+    return True
+
+
+def step(tasks, phase, fraction=None, detail=""):
+    """(1.79.4, from DEV 1.85.5) a step of a part of a longer command (the wind inside a change of the Ambiente): shown only while one
+    of <tasks> owns the progress - never over the words of a final render or another command."""
+    with _lock:
+        if not (_state["active"] and _state["task"] in tasks):
+            return
+        _state.update(phase=phase, detail=detail or "", fraction=None if fraction is None else max(0.0, min(1.0, float(fraction))))
+
+
 def end():
     with _lock:
         _state.update(active=False, phase="", fraction=None, detail="", samples=0, samplesTotal=0)
@@ -247,3 +266,83 @@ def _render_stats(stats):
 def install():
     if _render_stats not in bpy.app.handlers.render_stats:
         bpy.app.handlers.render_stats.append(_render_stats)
+
+# ---------------------------------------------------------------- (1.79.4, from DEV 1.86.5) what the engine is doing, said by itself
+# A command that shows no progress of its own still says something: GET progress, answered
+# while the engine works, looks at where the engine is in its own code (the innermost module of Simpler running on
+# the main thread) and says it in words - they change as the work goes from a part to the next (a project opened:
+# the objects, the materials, the ecosystems, the wind…). A loop that knows how many things it has to do counts them
+# with count(): «3 di 24» is added to the words, with the bar.
+AUTO_WORDS = {
+    "ecosystems": "Ecosistemi: posa delle piante", "scree": "Pietre e detriti", "paint": "Distribuzioni: pezzi sulla superficie",
+    "scatteranim": "Modelli animati delle distribuzioni", "wind": "Vento sulle piante", "ambience": "Ambiente",
+    "clouds": "Nuvole", "volumetric": "Foschia e nebbia", "night": "Cielo notturno", "dusk": "Luce del tramonto", "hdri": "Cielo HDRI",
+    "skyphoto": "Cielo da una foto", "snow": "Neve", "snowfall": "Neve che cade", "snowsculpt": "Neve", "ice": "Ghiaccio",
+    "rain": "Riparo dalla pioggia", "raindrops": "Gocce di pioggia", "ripples": "Cerchi nell'acqua", "water": "Acqua",
+    "ocean": "Oceano", "seacaustics": "Caustiche dell'acqua", "refcaustics": "Caustiche", "glasscaustics": "Caustiche del vetro",
+    "glass": "Vetro", "underlights": "Luci sott'acqua", "underrays": "Raggi sott'acqua",
+    "materials": "Materiali", "matedit": "Materiali", "matbulk": "Materiali", "textures": "Texture", "proxies": "Texture",
+    "projtex": "Texture del progetto", "decals": "Decal", "acgdecals": "Decal", "dirtpaint": "Sporco dipinto",
+    "importer": "Lettura del modello", "fbx_ascii": "Lettura del modello", "fbx_legacy": "Lettura del modello",
+    "merge": "Unione dei pezzi", "dedupe": "Pezzi uguali riuniti", "decimate": "Ottimizzazione dei poligoni",
+    "meshedit": "Modifica del modello", "models": "Libreria dei modelli", "library": "Libreria", "libupdate": "Libreria: aggiornamento",
+    "libstats": "Libreria: controllo", "phmodels": "Modelli Poly Haven", "previews": "Miniature",
+    "scene_ops": "Oggetti della scena", "trash": "Oggetti eliminati", "twins": "Path tracing: preparazione degli oggetti",
+    "render": "Preparazione della vista", "tone": "Colore dell'immagine", "post": "Effetti dell'immagine", "luts": "Tabelle colore",
+    "terrain": "Terreno", "terrain_gen": "Terreno", "dem": "Terreno da dati reali",
+    "anim": "Animazione", "routes": "Percorsi dell'animazione", "clips": "Modelli animati", "motion": "Movimento",
+    "video": "Video", "videopt": "Video", "videoloop": "Video", "videoframes": "Video", "temporal": "Video: filtro",
+    "camview": "Cosa vede la camera", "views": "Viste salvate", "gravity": "Gravità", "cloth": "Stoffa", "gravlive": "Gravità",
+    "bubbles": "Bolle", "projexport": "Esportazione del progetto", "projfiles": "File del progetto", "history": "Passo per Annulla",
+    "memory": "Memoria", "mcptools": "Comando da Claude", "stillgif": "Immagine animata", "breaker": "Rottura",
+    # (1.88.40: the parts that had none - the check said so since 1.88.17)
+    "routelib": "Libreria dei percorsi", "stride": "Passi dei modelli che camminano", "vehicles": "Veicoli sui percorsi",
+    "skp": "Lettura del file SketchUp",
+}
+_AUTO_SKIP = ("server", "core", "progress", "i18n", "selfcheck", "meter", "fullspeed", "diskcache", "tempdirs", "paths", "gpu", "sampleprog",
+              "cost")                     # (cost: it only counts the work of the others)
+_auto = {"i": 0, "n": 0, "what": "", "module": "", "at": 0.0}
+
+
+def count(i, n, what=""):
+    """Thing i of n (from 1) of the loop running now, for the words GET progress gives while a command shows no
+    progress of its own. Costs nothing: call it at every turn."""
+    import sys
+    mod = sys._getframe(1).f_globals.get("__name__", "").rsplit(".", 1)[-1]
+    with _lock:
+        _auto.update(i=int(i), n=int(n), what=what or "", module=mod, at=time.time())
+
+
+def auto_reset():
+    with _lock:
+        _auto.update(i=0, n=0, what="", module="", at=0.0)
+
+
+def auto_snapshot(started):
+    """The progress said by the engine itself for the command running since <started> (None: nothing to say)."""
+    import sys
+    import threading
+    from .i18n import tr
+    frame = sys._current_frames().get(threading.main_thread().ident)
+    words, mod = "", ""
+    while frame is not None:
+        name = frame.f_globals.get("__name__", "")
+        if name.startswith("simpler."):
+            m = name.rsplit(".", 1)[-1]
+            if m not in _AUTO_SKIP and m in AUTO_WORDS:
+                words, mod = AUTO_WORDS[m], m
+                break
+        frame = frame.f_back
+    with _lock:
+        a = dict(_auto)
+    detail, fraction = "", None
+    if a["n"] > 0 and a["at"] >= started:
+        # (the count of a loop: with the words of its own part, the one the count belongs to)
+        if a["module"] in AUTO_WORDS:
+            words = AUTO_WORDS[a["module"]]
+        detail = tr("{0} di {1}", a["i"], a["n"]) + (" · " + a["what"] if a["what"] else "")
+        fraction = max(0.0, min(1.0, (a["i"] - 1) / float(a["n"])))
+    if not words:
+        return None
+    return {"active": True, "task": "auto", "phase": tr(words), "detail": detail, "fraction": fraction,
+            "started": started, "elapsed": round(time.time() - started, 1), "samples": 0, "samplesTotal": 0}

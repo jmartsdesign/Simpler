@@ -1552,6 +1552,32 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserv
 // each) on top of its own maps, the sky, the shadow, the rain and the snow: 17 textures, and the whole zone was not drawn. Such a
 // zone now gives up the last of its border blends, one at a time, until the card takes its shader (EB_LIMIT, useEdgeBlend): a
 // border a little less soft instead of a hole. The view only: the path tracing blends them all.
+// (1.79.4, from DEV 1.80.53; 25/11, reports of the users: «view not responding» = one frame of 20 s while a big project opens; the log said only
+// «drawing 22564 ms, 0 new shaders») what a frame sends to the graphics card: textures and geometry uploaded, mipmaps,
+// shadow maps drawn - time and size, for the slow frames. Only counted: the calls go through unchanged.
+const _gpuUp = { n: 0, ms: 0, mb: 0, tex: 0, buf: 0, mip: 0, shadowMs: 0 };
+(() => {
+  const gl = renderer.getContext();
+  const wrap = (name, kind) => {
+    const orig = gl[name];
+    if (typeof orig !== 'function') return;
+    gl[name] = function () {
+      const t = performance.now();
+      try { return orig.apply(gl, arguments); } finally {
+        _gpuUp.ms += performance.now() - t; _gpuUp.n++; _gpuUp[kind]++;
+        if (kind === 'buf') { const d = arguments[1]; if (d && d.byteLength) _gpuUp.mb += d.byteLength / 1048576; }
+      }
+    };
+  };
+  for (const n of ['texImage2D', 'texSubImage2D', 'texStorage2D', 'texImage3D', 'texSubImage3D', 'texStorage3D', 'compressedTexImage2D', 'compressedTexSubImage2D']) wrap(n, 'tex');
+  for (const n of ['bufferData', 'bufferSubData']) wrap(n, 'buf');
+  wrap('generateMipmap', 'mip');
+  const sm = renderer.shadowMap, render = sm.render;
+  if (typeof render === 'function') sm.render = function () {
+    const t = performance.now();
+    try { return render.apply(sm, arguments); } finally { _gpuUp.shadowMs += performance.now() - t; }
+  };
+})();
 const EB_LIMIT = new Map();              // name of the material -> how many border blends its shader can hold
 let _shaderErrSaid = 0;
 renderer.debug.onShaderError = (gl, program, vs, fs) => {
@@ -1597,6 +1623,10 @@ renderer.setPixelRatio(window.devicePixelRatio);
 }
 renderer.toneMapping = THREE.AgXToneMapping;
 renderer.toneMappingExposure = 1.0;
+// (1.79.4, from DEV 1.88.104) the automatic exposure of the view (aeMeasure, by ambApply); off in the tests of the view that measure
+// its brightness (?test=1), on with &ae=1
+const AE = { base: 0, off: 0, last: 0, n: 0, px: new Uint8Array(4), on: !params.get('test') || !!params.get('ae'), MIN: -4, MAX: 0, TARGET: 0.18 };
+function aeExposure() { renderer.toneMappingExposure = Math.pow(2, AE.base + (AE.on ? AE.off : 0)); }
 renderer.shadowMap.enabled = true; // updated by the shadow-quality setting once the page is ready
 // (14/11, found in the log) three.js r186 has no PCFSoftShadowMap any more: at the first shadow drawn it changed the
 // type to PCFShadowMap by itself. The type is part of the key of every shader: all the shaders made before that first
@@ -1665,7 +1695,7 @@ function setAmbience(info) {
       scene.environmentRotation.set(0, 0, 0);
       scene.environmentIntensity = lights.size ? 0.15 : 0.65;
       noFog();
-      renderer.toneMappingExposure = 1.0;
+      AE.base = 0; aeExposure();
       if (amb.disc) amb.disc.visible = false;
       if (amb.night) amb.night.visible = false;
       amb.rev = -1;
@@ -1972,8 +2002,50 @@ function noFog() {
   if (scene.fog && scene.fog.isFogExp2) scene.fog.density = 0; else scene.fog = new THREE.FogExp2(0x000000, 0);
   FOG_SHAPE[0] = 1e7; FOG_SHAPE[1] = 0; FOG_SHAPE[2] = 0; FOG_SHAPE[3] = 0;
 }
+// (1.79.4, from DEV 1.88.104) Automatic exposure of the real-time view (Luca: «in realtime a volte è troppo sovraesposta»). The exposure
+// of the engine (AE.base) is measured for the path tracing: the light drawn in real time is another, and the view was
+// often far too bright. The view measures its own frame - a grid of 12×8 points read right after the scene is drawn,
+// their mean in log (the sky and the lamps do not take over) - and corrects towards a middle grey, a step at a time
+// (half the error each measure, nothing under a quarter of a stop: no flicker), within -4 / 0 stops: it only darkens a
+// view too bright (a night or a dark room stay as the engine says). The plain background of a scene with no sky is not
+// counted (it is no light of the scene: a small model on it made the view brighter and brighter).
+function aeMeasure() {
+  if (!AE.on) return;
+  const now = performance.now();
+  if (now - AE.last < 250) return;
+  AE.last = now;
+  const gl = renderer.getContext();
+  const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
+  if (W < 16 || H < 16) return;
+  let sum = 0, n = 0, bg = null;
+  if (scene.background && scene.background.isColor) {
+    const c = scene.background.clone().convertLinearToSRGB();
+    bg = [c.r * 255, c.g * 255, c.b * 255];
+  }
+  for (let j = 0; j < 8; j++) {
+    for (let i = 0; i < 12; i++) {
+      gl.readPixels(Math.floor((i + 0.5) * W / 12), Math.floor((j + 0.5) * H / 8), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, AE.px);
+      if (AE.px[3] === 0) continue;                 // (nothing drawn there: the page shows through)
+      if (bg && Math.abs(AE.px[0] - bg[0]) < 4 && Math.abs(AE.px[1] - bg[1]) < 4 && Math.abs(AE.px[2] - bg[2]) < 4) continue;
+      const lin = (v) => Math.pow(v / 255, 2.2);
+      const y = 0.2126 * lin(AE.px[0]) + 0.7152 * lin(AE.px[1]) + 0.0722 * lin(AE.px[2]);
+      sum += Math.log2(Math.max(1e-4, Math.min(1, y))); n++;
+    }
+  }
+  AE.points = n;
+  if (n < 12) return;
+  AE.mean = sum / n;                                  // (log2 of the middle of the frame, for the log and the test)
+  const err = Math.log2(AE.TARGET) - sum / n;        // stops to go (the output is tone mapped: a step at a time)
+  if (Math.abs(err) < 0.25) return;
+  const off = Math.max(AE.MIN, Math.min(AE.MAX, AE.off + 0.5 * err));
+  if (Math.abs(off - AE.off) < 0.01) return;
+  AE.off = off; AE.n++;
+  aeExposure();
+  invalidate(400);
+}
 function ambApply(info) {
-  renderer.toneMappingExposure = Math.pow(2, info.evTotal || 0);
+  AE.base = info.evTotal || 0;
+  aeExposure();
   if (info.sun) {
     amb.dir.fromArray(info.sun.dir).normalize();
     ambDisc(info.sun);
@@ -6809,7 +6881,8 @@ function onMessage(msg) {
       document.body.classList.toggle('working', !!msg.on);
       busyWarn.appWorking = !!msg.on; busyWarn.appText = msg.text || '';
       if (msg.on) {
-        if (working.owner || !taskEl.classList.contains('on')) { working.owner = true; setBusy(msg.text, null, msg.detail || ''); }
+        // (1.79.4, from DEV 1.85.5) the step the engine is at and how far (a change of the Ambiente: the ground, the sky...)
+        if (working.owner || !taskEl.classList.contains('on')) { working.owner = true; setBusy(msg.text, (typeof msg.fraction === 'number') ? msg.fraction : null, msg.detail || ''); }
       } else if (working.owner) { working.owner = false; setBusy(''); }
       break;
     case 'shadows': setShadowLevel(msg.level); break;
@@ -8379,13 +8452,21 @@ const waitDots = new THREE.InstancedMesh(new THREE.ConeGeometry(0.5, 1, 6).trans
   new THREE.MeshBasicMaterial({ color: 0x6fd66f }), 4096);
 waitDots.count = 0; waitDots.userData.helper = true; waitDots.frustumCulled = false; waitDots.raycast = () => {};
 scatterRoot.add(waitDots);
-// the cone where a model is still arriving: always the same size in the world (25 × 40 cm), whatever the scale of the
-// object - a model imported in inches has scale 37.8 and its cone filled the whole view
+// the cone where a model is still arriving: never the scale of the object (a model imported in inches has scale 37.8
+// and its cone filled the whole view) and (1.79.4, from DEV 1.80.83) not a size in the world either - 25 × 40 cm filled the view over
+// pieces of 2 cm seen from close: always WAIT_DOT_SCREEN of the height of the view (computed again when the camera
+// moves, scatterUpdate)
 const _wdP = new THREE.Vector3(), _wdQ = new THREE.Quaternion(), _wdS = new THREE.Vector3(), _wdM = new THREE.Matrix4();
-const _wdSize = new THREE.Vector3(0.25, 0.25, 0.4);
+const _wdSize = new THREE.Vector3(0.25, 0.25, 0.4), _wdS2 = new THREE.Vector3();
+const WAIT_DOT_SCREEN = 0.04;
 function waitDotMatrix(m) {
   m.decompose(_wdP, _wdQ, _wdS);
-  return _wdM.compose(_wdP, _wdQ, _wdSize);
+  let k = 1;
+  if (camera.isPerspectiveCamera) {
+    const d = Math.max(camera.near, _wdP.distanceTo(camera.position));
+    k = 2 * d * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * WAIT_DOT_SCREEN / _wdSize.z;
+  }
+  return _wdM.compose(_wdP, _wdQ, _wdS2.copy(_wdSize).multiplyScalar(k));
 }
 let lodWorker = null;
 const lodJobs = new Map();
@@ -10163,7 +10244,10 @@ function tick() {
       const _p0 = renderer.info.programs ? renderer.info.programs.length : 0, _r0 = performance.now();
       const _before = renderer.info.programs ? renderer.info.programs.slice() : [];
       const _shUp = renderer.shadowMap.enabled && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate);
+      _gpuUp.n = _gpuUp.ms = _gpuUp.mb = _gpuUp.tex = _gpuUp.buf = _gpuUp.mip = _gpuUp.shadowMs = 0;
+      const _g0 = renderer.info.memory.geometries, _t0 = renderer.info.memory.textures;
       renderer.render(scene, camera);
+      try { aeMeasure(); } catch (err) { /* (a lost context: no measure) */ }
       const _r1 = performance.now();
       _frameNewShaders = !!(renderer.info.programs && renderer.info.programs.length > _p0);
       if (_frameNewShaders) { try { keepPrograms(); } catch (err) { viewLog('programs kept: ' + err); } }
@@ -10186,7 +10270,10 @@ function tick() {
                 + ` · drawing ${Math.round(_r1 - _r0)} ms, effects ${Math.round(_r2 - _r1)} ms, outline ${Math.round(performance.now() - _r2)} ms`
                 + `, ${(renderer.info.render.triangles / 1e6).toFixed(1)} M triangles, ${renderer.domElement.width}x${renderer.domElement.height} px`
                 + `, shadows ${_shUp ? 'updated (' + lightList().filter((l) => l.castShadow).length + ' lights)' : 'not updated'}`
-                + `, ${renderer.info.memory.textures} textures, ${renderer.info.memory.geometries} geometries`);
+                + `, ${renderer.info.memory.textures} textures, ${renderer.info.memory.geometries} geometries`
+                + ` · new in this frame: ${renderer.info.memory.geometries - _g0} geometries, ${renderer.info.memory.textures - _t0} textures`
+                + ` · sent to the card ${Math.round(_gpuUp.ms)} ms (${_gpuUp.tex} texture uploads, ${_gpuUp.buf} buffers ${_gpuUp.mb.toFixed(0)} MB, ${_gpuUp.mip} mipmaps)`
+                + ` · shadow maps ${Math.round(_gpuUp.shadowMs)} ms`);
       }
       if (_frameNewShaders && _rms > 300) {
         try { for (const l of shaderWhy(renderer.info.programs.filter((p) => !_before.includes(p)), _before)) viewLog('shader made inside a frame: ' + l); } catch (err) { viewLog('shader why: ' + err); }
@@ -10206,7 +10293,7 @@ post({ type: 'ready' });
 
 // standalone test mode: viewer.html?glb=...&engine=...
 if (params.get('test')) window.__dbg = {
-  THREE, pivot, gizmo, byId, camera, orbit, lights, sector, hud, scene, renderer, fallback, lightList, LRES, lightSig,
+  THREE, waitDotMatrix, AE, aeExposure, gpuUp: _gpuUp, pivot, gizmo, byId, camera, orbit, lights, sector, hud, scene, renderer, fallback, lightList, LRES, lightSig,
   get selection() { return selection; },
   scatter, scatterAdapt, setFrameShaders: (v) => { _frameNewShaders = !!v; },
   busyWarn, get ptWarm() { return [_wasPtOn, _ptWarm, locked, boxMode]; },

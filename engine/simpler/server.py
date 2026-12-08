@@ -1010,6 +1010,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         if method == "GET" and url.path == "/api/progress":
             snap = progress.snapshot()
+            if not snap.get("active") and BUSY["job"] is not None:
+                # (1.79.4, from DEV 1.86.5) a command with no progress of its own: what the engine is doing, said by itself
+                auto = progress.auto_snapshot(BUSY["t0"])
+                if auto is not None:
+                    snap = auto
             if snap.get("active") and snap.get("task") == "render":
                 snap["hardware"] = render.render_hardware()      # (straight from here: NVML and the system, no Blender)
             if snap.get("active") and snap.get("task") == "decimate":
@@ -1449,6 +1454,7 @@ def serve(port=8787, new_scene=True, parent_pid=0):
             except queue.Empty:
                 break
             BUSY["job"], BUSY["t0"] = job.key, time.time()
+            progress.auto_reset()
             try:
                 _run_job(job)
             finally:

@@ -12,6 +12,10 @@ namespace Simpler
         DispatcherTimer? _workTimer;
         IDisposable? _viewerWait;          // the 3D view is loading what was sent to it
         bool _working;
+        // (1.79.4, from DEV 1.85.5) the step the engine says it is at (GET progress, answered at once also while it works): in the pill
+        System.Text.Json.Nodes.JsonObject? _workProg;
+        DateTime _workProgAt;
+        bool _workProgAsking;
         bool _viewBusy;                    // the 3D view shows a task of its own (its pill): busy arrow too
 
         // commands that have their own progress (final render, preparation of the view) or run in the background
@@ -81,11 +85,33 @@ namespace Simpler
                 var secs = (int)o.Value.seconds;
                 _working = true;
                 UpdateBusyCursor();   // (a command waiting: the arrow with the hourglass, full hourglass only if locked)
-                SendToWeb(new { type = "working", on = true, text = label + "…", detail = secs >= 1 ? L.F("{0} s", secs) : "" });
+                if (o.Value.seconds >= 1 && !_workProgAsking && (DateTime.Now - _workProgAt).TotalMilliseconds >= 500 && _api != null)
+                {
+                    _workProgAsking = true; _workProgAt = DateTime.Now;
+                    var api = _api;
+                    _ = System.Threading.Tasks.Task.Run(async () =>
+                    {
+                        System.Text.Json.Nodes.JsonObject? r = null;
+                        try { r = await api.Get("progress"); } catch { }
+                        _ = Dispatcher.BeginInvoke(() => { _workProg = r; _workProgAsking = false; });
+                    });
+                }
+                var detail = secs >= 1 ? L.F("{0} s", secs) : "";
+                double? fraction = null;
+                // (a step of this command: the engine's progress started while it waits, not a final render's)
+                if (_workProg is System.Text.Json.Nodes.JsonObject pg && ((bool?)pg["active"] ?? false) && (string?)pg["task"] != "render"
+                    && ((double?)pg["elapsed"] ?? 1e9) <= o.Value.seconds + 1.5)
+                {
+                    var ph = (string?)pg["phase"] ?? ""; var de = (string?)pg["detail"] ?? "";
+                    if (ph != "") detail = ph + (de != "" ? " · " + de : "") + (secs >= 1 ? " · " + L.F("{0} s", secs) : "");
+                    fraction = (double?)pg["fraction"];
+                }
+                SendToWeb(new { type = "working", on = true, text = label + "…", detail, fraction });
             }
             else if (_working)
             {
                 _working = false;
+                _workProg = null;
                 ReleaseBusyCursor();
                 SendToWeb(new { type = "working", on = false });
             }

@@ -109,11 +109,47 @@ function frame() {
   dirty = true;
 }
 
+// (1.79.4, from DEV 1.88.14) as the real-time view (viewer.js twoSided, solidIfOpaque): both faces drawn, and a «blended» material
+// whose picture is opaque everywhere drawn solid - many models have the alpha of their colour picture plugged in
+// while the picture has no transparent pixel: drawn as glass without depth, the model looked half transparent here
+// (the jacket of a character), solid in the scene
+const _opaque = new WeakMap();
+function pictureOpaque(img) {
+  if (!img || !img.width) return false;
+  if (_opaque.has(img)) return _opaque.get(img);
+  let solid = false;
+  try {
+    const w = Math.min(256, img.width), h = Math.min(256, img.height);
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0, w, h);
+    const d = g.getImageData(0, 0, w, h).data;
+    solid = true;
+    for (let i = 3; i < d.length; i += 4) if (d[i] < 250) { solid = false; break; }
+  } catch { solid = false; }
+  _opaque.set(img, solid);
+  return solid;
+}
+function asInTheView(root) {
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (!m || !m.isMaterial) continue;
+      if (m.side !== THREE.DoubleSide) { m.side = THREE.DoubleSide; m.needsUpdate = true; }
+      if (!(m.transparent || m.alphaTest > 0) || (m.opacity ?? 1) < 1 || m.alphaMap || (m.transmission || 0) > 0) continue;
+      if (!m.map || !pictureOpaque(m.map.image)) continue;
+      m.transparent = false; m.depthWrite = true; m.alphaTest = 0; m.needsUpdate = true;
+    }
+  });
+}
+
 const loader = new GLTFLoader();
 function load(side, url) {
   const S = sides[side];
   loader.load(url, (gltf) => {
     const root = gltf.scene;
+    asInTheView(root);
     if (S.model) { S.scene.remove(S.model); dispose(S.model); }
     S.model = root;
     S.scene.add(root);
@@ -192,3 +228,4 @@ post({ type: 'ready' });
 const q = new URLSearchParams(location.search);
 if (q.get('before')) load('before', q.get('before'));
 if (q.get('after')) load('after', q.get('after'));
+if (q.get('test')) window.__cmp = { sides };      // (1.79.4: the checks in a browser read the models)

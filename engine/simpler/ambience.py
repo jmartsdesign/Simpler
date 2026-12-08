@@ -280,8 +280,42 @@ def adv_changed(s):
 
 # ---------------------------------------------------------------- apply
 
+_LAPS = []                  # (1.79.4, from DEV 1.85.1) where the time of a slow change of the Ambiente goes (log SIMPLER_AMBIENCE)
+# (1.79.4, from DEV 1.85.5) after each step of a change of the Ambiente, the next one in the words of the bar (progress)
+_NEXT = {"start": ("Impostazioni", 0.02), "settings": ("Pioggia e neve", 0.05), "rain": ("Lampioni al tramonto", 0.3),
+         "lamps at dusk": ("Cielo", 0.4), "sky": ("Sole e luna", 0.5), "sun and moon": ("Suolo", 0.6),
+         "ground": ("Nebbia", 0.85), "fog": ("Nuvole", 0.9), "clouds": ("Ultimi ritocchi", 0.97)}
+
+
+def _lap(what):
+    import time
+    _LAPS.append((what, time.perf_counter()))
+    nxt = _NEXT.get(what)
+    if nxt is not None:
+        from . import progress
+        progress.step(("ambience",), tr(nxt[0]), nxt[1])
+
+
 def apply(new=None, partial=None, from_studio=False):
-    """Sets the whole ambience (new) or changes some of its settings (partial, merged into the current one)."""
+    """Sets the whole ambience (new) or changes some of its settings (partial, merged into the current one).
+    (1.79.4) the bar says the step it is at; a change that takes more than 2 s says in the log where its time went."""
+    from . import progress
+    own = progress.claim("ambience", tr("Aggiornamento dell'ambiente"))
+    _LAPS.clear()
+    _lap("start")
+    try:
+        return _apply(new, partial, from_studio)
+    finally:
+        if own:
+            progress.end()
+        _lap("end")
+        total = _LAPS[-1][1] - _LAPS[0][1]
+        if total > 2.0:
+            parts = [f"{_LAPS[i][0]} {_LAPS[i][1] - _LAPS[i - 1][1]:.1f}s" for i in range(1, len(_LAPS))]
+            log("SIMPLER_AMBIENCE", f"change {total:.1f}s:", ", ".join(parts))
+
+
+def _apply(new=None, partial=None, from_studio=False):
     s = new if new is not None else (state() or copy.deepcopy(DEFAULTS))
     if partial:
         if partial.get("preset"):
@@ -330,13 +364,16 @@ def apply(new=None, partial=None, from_studio=False):
     fg["glow"] = max(0.0, min(1.0, float(fg.get("glow", 0.6))))
     from . import rain
     rain.clamp_state(s)
+    _lap("settings")
     rain.update(s)          # wet surfaces and puddles (the materials follow before the next path-traced image)
+    _lap("rain")
     from . import snowfall, raindrops
     snowfall.touch()        # (the flakes that fall: looked at again in the engine's idle time)
     raindrops.touch()       # (the drops likewise)
     scene = bpy.context.scene
     from . import scene_ops, dusk
     dusk.update(s)          # lamps and emissions "from dusk to dawn" follow the hour (before the exposure)
+    _lap("lamps at dusk")
     if s["mode"] == "studio":
         if not scene.world or scene.world.get("simpler_env") not in ("studio_morbido", "studio_contrasto", "notte"):
             scene_ops.set_environment("studio_morbido", 1.0)
@@ -364,6 +401,7 @@ def apply(new=None, partial=None, from_studio=False):
         if not nt.ready():
             nt.download()                  # the real stars and the moon (once): until they arrive, the drawn stars
     _world_nodes(w, s, v, elev)
+    _lap("sky")
     w["simpler_env"] = "ambience"
     w[KEY] = json.dumps(s)
     dk = w.node_tree.nodes.get("sun_disc_k")
@@ -371,9 +409,13 @@ def apply(new=None, partial=None, from_studio=False):
         dk.outputs[0].default_value = max(2.0 ** (-auto_ev()), float(dk.get("min_k", 0.0)))
     _sun(s, v, elev)
     _moon(s, v, elev)
+    _lap("sun and moon")
     _ground(s["ground"]["type"], force_ground)
+    _lap("ground")
     _fog(s)
+    _lap("fog")
     clouds.update(s, v, elev)
+    _lap("clouds")
     _bump()
     return info()
 
@@ -1194,43 +1236,93 @@ def _ground_height(ob):
     z = 0. (18/11, the cathedral: its floor ends at -6.5 mm, the ground at -4 mm lay 2.5 mm ABOVE it - in the
     real-time view the floor appeared and disappeared as the camera moved, in the path tracing the ground covered it.)
     Rays straight down from just above z = 0 over the extent of the scene: only what lies between +3 mm and -10 cm
-    is met (not the furniture standing on the floor)."""
+    is met (not the furniture standing on the floor).
+    (1.79.4, from DEV 1.85.6: «Updating the environment» minutes long on a scene with ecosystems) the rays
+    are cast on the floors only - the triangles of the objects of the scene in that band, their own data - not on the
+    whole scene as Blender has it: before, every ray of scene.ray_cast went through the plants bent by the wind and all
+    the copies of the distributions (the scene evaluated and its tree of every triangle built: minutes), and a blade
+    of grass leaning under z = 0 in the wind lowered the ground (-4 -> -8 mm). A plant in the wind and the copies of a
+    distribution are never a floor; what is not drawn (hidden, the models a distribution copies) neither."""
     from .core import INTERNAL_KEY
+    import numpy as np
+    from mathutils.bvhtree import BVHTree
+    try:
+        from . import wind as _wind
+        wmod = _wind.MOD
+    except Exception:                       # noqa: BLE001
+        wmod = "Simpler Wind"
     try:
         lo = [1e18, 1e18]; hi = [-1e18, -1e18]
+        floors = []
+        dg = None
         for o in bpy.context.scene.objects:
-            if o.type != "MESH" or o is ob or o.get(INTERNAL_KEY) or o.get("simpler_trashed") or o.hide_render:
+            if o.type != "MESH" or o is ob or o.get("simpler_trashed") or o.hide_render:
                 continue
-            for c in o.bound_box:
-                p = o.matrix_world @ Vector(c)
-                lo = [min(lo[0], p.x), min(lo[1], p.y)]; hi = [max(hi[0], p.x), max(hi[1], p.y)]
-        if lo[0] > hi[0]:
+            try:
+                if not o.visible_get():
+                    continue
+            except Exception:               # noqa: BLE001
+                pass
+            if o.get(INTERNAL_KEY) and not o.get("simpler_twin"):
+                continue
+            if o.get("simpler_decal") or o.get(KIND_KEY_DECAL) == "decal":
+                continue
+            ws = [o.matrix_world @ Vector(c) for c in o.bound_box]
+            lo = [min([lo[0]] + [p.x for p in ws]), min([lo[1]] + [p.y for p in ws])]
+            hi = [max([hi[0]] + [p.x for p in ws]), max([hi[1]] + [p.y for p in ws])]
+            zmin, zmax = min(p.z for p in ws), max(p.z for p in ws)
+            if zmin > 0.003 or zmax < -0.103:
+                continue                    # (nothing of it in the band)
+            if o.modifiers.get(wmod) is not None or any(m.type == "NODES" and m.node_group is not None
+                                                          and m.node_group.name.startswith(wmod) for m in o.modifiers):
+                continue                    # (a plant in the wind)
+            floors.append(o)
+        if lo[0] > hi[0] or not floors:
             return GROUND_Z
         lo = [max(v, -150.0) for v in lo]; hi = [min(v, 150.0) for v in hi]
-        dg = bpy.context.evaluated_depsgraph_get()
-        scene = bpy.context.scene
+        trees = []
+        for o in floors:
+            src = o
+            if any(m.show_render for m in o.modifiers):
+                if dg is None:
+                    dg = bpy.context.evaluated_depsgraph_get()
+                src = o.evaluated_get(dg)       # (a floor made by its modifiers: as it is drawn)
+            me = src.to_mesh()
+            try:
+                me.calc_loop_triangles()
+                nv, nt = len(me.vertices), len(me.loop_triangles)
+                if not nv or not nt:
+                    continue
+                co = np.empty(nv * 3, np.float64); me.vertices.foreach_get("co", co)
+                tri = np.empty(nt * 3, np.int64); me.loop_triangles.foreach_get("vertices", tri)
+            finally:
+                src.to_mesh_clear()
+            M = np.array(src.matrix_world, dtype=np.float64)
+            W = co.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+            tri = tri.reshape(-1, 3)
+            z = W[:, 2][tri]
+            keep = (z.min(axis=1) <= 0.003) & (z.max(axis=1) >= -0.103)
+            if not keep.any():
+                continue
+            t = tri[keep]
+            used, inv = np.unique(t, return_inverse=True)
+            trees.append(BVHTree.FromPolygons(W[used].tolist(), inv.reshape(-1, 3).tolist(), all_triangles=True))
+        if not trees:
+            return GROUND_Z
         lowest = None
         n = 24
+        down = Vector((0.0, 0.0, -1.0))
         for i in range(n):
             for j in range(n):
                 x = lo[0] + (hi[0] - lo[0]) * (i + 0.5) / n
                 y = lo[1] + (hi[1] - lo[1]) * (j + 0.5) / n
-                z, left = 0.003, 0.103
-                for _ in range(4):                 # (past the ground itself, a twin, a decal)
-                    ok, loc, nrm, _i, hob, _m = scene.ray_cast(dg, Vector((x, y, z)), Vector((0.0, 0.0, -1.0)), distance=left)
-                    if not ok or hob is None:
-                        break
-                    src = hob.original if hob.original is not None else hob
-                    if src is ob or (src.get(INTERNAL_KEY) and not src.get("simpler_twin")) or src.get("simpler_decal") \
-                            or src.get(KIND_KEY_DECAL) == "decal":
-                        step = (z - loc.z) + 0.0005
-                        z -= step; left -= step
-                        if left <= 0:
-                            break
-                        continue
-                    if nrm.z > 0.7 and (lowest is None or loc.z < lowest):
-                        lowest = loc.z
-                    break
+                best = None                     # (the first surface met under this point, of any floor)
+                for tr_ in trees:
+                    loc, nrm, _i, _d = tr_.ray_cast(Vector((x, y, 0.003)), down, 0.106)
+                    if loc is not None and (best is None or loc.z > best[0].z):
+                        best = (loc, nrm)
+                if best is not None and best[1].z > 0.7 and (lowest is None or best[0].z < lowest):
+                    lowest = best[0].z
         if lowest is None:
             return GROUND_Z
         return min(GROUND_Z, round(lowest - GROUND_GAP, 4))

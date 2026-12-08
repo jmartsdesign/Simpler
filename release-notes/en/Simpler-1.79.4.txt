@@ -1,0 +1,10 @@
+SIMPLER 1.79.4  —  in preparation
+===================================
+
+Fixes and small improvements.
+
+- Fixed: in a scene with ecosystems or distributions a change of the Ambience (a preset such as Sunrise or Sunset, the sun, the sky) could stay for minutes on «Updating the environment». Working out the height of the ground went through every copy of the plants; now it looks only at the floors, and the change is immediate again.
+- New: while the Ambience changes the bar says the step it is at (sky, sun, ground, fog, clouds…), and in the other waits it says what Simpler is doing.
+- New: the real-time view adjusts its exposure by itself when the picture is too bright.
+- Fixed: the green cones marking the pieces of a distribution still arriving were huge on small pieces seen from close; now they always have the same size on the screen.
+- Fixed: in «Optimize polygons» some models looked half transparent in the comparison window; now they look solid as in the scene.

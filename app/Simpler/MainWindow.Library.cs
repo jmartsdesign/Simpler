@@ -65,7 +65,7 @@ namespace Simpler
             }
             _libraryHint.Text = _libraryTab switch
             {
-                "story" => L.T("Perché esiste Simpler"),
+                "story" => "",                     // (the tile says it: no line over it)
                 "favorites" => L.T("I tuoi preferiti, divisi per tipo · tasto destro su un elemento: «Porta all'elemento» apre la sua cartella"),
                 "simplereco" => L.T("Gli ecosistemi di Simpler: trascina su un oggetto (o sul suo materiale) e si popola · clic: sull'oggetto selezionato"),
                 "ecosystems" => L.T("Trascina un ecosistema su un oggetto (o sul suo materiale) e si popola · clic: sull'oggetto selezionato · + per crearne uno sul banco di prova"),

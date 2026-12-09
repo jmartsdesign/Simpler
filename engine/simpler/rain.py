@@ -60,8 +60,9 @@ from mathutils import Vector
 from .core import log
 from . import volumetric
 
-VERSION = 26          # (24, 1.76.33: the top of the shore's wet band ragged, as the spray reaches; 25, 1.76.45: the
-                      # snow's pattern no longer repeats - SNOW_NS; 26, 17/11: the drops on the sides over the world planes)
+VERSION = 27          # (24, 1.76.33: the top of the shore's wet band ragged, as the spray reaches; 25, 1.76.45: the
+                      # snow's pattern no longer repeats - SNOW_NS; 26, 17/11: the drops on the sides over the world planes;
+                      # 27, 1.79.4: the puddles no longer repeat - PUD_NS)
 MASK_VERSION = 1
 GROUP = f"Simpler Pioggia v{VERSION}"
 NZJ_SCALE, NZJ_OFF, NZJ_AMP = 0.06, (0.23, 0.47), 0.35     # (v23) the slope of the snow shaken (see the snow below)
@@ -72,6 +73,15 @@ NZJ_SCALE, NZJ_OFF, NZJ_AMP = 0.06, (0.23, 0.47), 0.35     # (v23) the slope of 
 # (the same width of values: the same amount covers as much). The same in snow.py (_snow_ns) and viewer.js.
 SNOW_NS = {"r1": (0.799, -0.602, 0.602, 0.799), "r2": (0.602, 0.799, -0.799, 0.602), "s_mid": 0.027, "s_big": 0.0061,
            "o_big": (0.29, 0.83), "warp": 1.6, "w": (0.3, 0.35, 0.35), "spread": 1.27}
+# (v27) the puddles' map no longer repeats either: two layings of the same map, turned apart and of different sizes (u:
+# tile units), a = map(R1 u + offset), b = map(R2 u * s2 + o2 + slow * (c - 0.5)) with c = map(u * s_slow + o_slow) a
+# slow drift of the second (no bands where the two layings beat), and their mean made even again,
+#   m = (a + b) / 2;  puddles = 2 m^2 below 0.5, 1 - 2 (1 - m)^2 above
+# (the map is equalised - every value as common as any other: so is the mean of two layings once made even again, so
+# the share over the threshold is still the amount asked). Before, one laying: the same puddles in rows every tile.
+# The same in viewer.js.
+PUD_NS = {"r1": (0.9205, -0.3907, 0.3907, 0.9205), "r2": (0.4848, 0.8746, -0.8746, 0.4848), "s2": 0.618, "o2": (0.67, 0.31),
+          "s_slow": 0.043, "o_slow": (0.29, 0.83), "slow": 0.8}
 BSDF_GROUP = f"Simpler Pioggia BSDF v{VERSION}"
 PREFIX = "simpler_wet"
 OUT = PREFIX + "_out"
@@ -421,10 +431,38 @@ def _math_group():
     w_g = m("MULTIPLY", w, m("SUBTRACT", 1.0, m("MULTIPLY", by_sea, m("SUBTRACT", 1.0, dry_path))))
     wg = m("MAXIMUM", w_g, shore_gloss)
     w = m("MAXIMUM", w, shore)
-    # the map, seen from above
+    # the map, seen from above - (v27) two layings, turned apart, made even again (PUD_NS): one alone repeated every
+    # «Dimensione» metres, the same puddles in rows over a square (the snow had this since v25, the puddles not)
+    PK = PUD_NS
+    pu, pv = m("MULTIPLY", sp.outputs["X"], inv), m("MULTIPLY", sp.outputs["Y"], inv)
+    a2, b2, c2, d2 = PK["r2"]
+    c_s = N.new("ShaderNodeCombineXYZ")
+    L.new(m("MULTIPLY_ADD", pu, PK["s_slow"], PK["o_slow"][0]), c_s.inputs["X"])
+    L.new(m("MULTIPLY_ADD", pv, PK["s_slow"], PK["o_slow"][1]), c_s.inputs["Y"])
+    t_s = N.new("ShaderNodeTexImage")
+    t_s.name = "pudmask_s"
+    t_s.image = _mask_image()
+    t_s.interpolation = "Linear"
+    t_s.extension = "REPEAT"
+    L.new(c_s.outputs[0], t_s.inputs["Vector"])
+    s_s = N.new("ShaderNodeSeparateColor")
+    L.new(t_s.outputs["Color"], s_s.inputs[0])
+    drift = m("MULTIPLY_ADD", s_s.outputs[0], PK["slow"], -0.5 * PK["slow"])
+    c_b = N.new("ShaderNodeCombineXYZ")
+    L.new(m("ADD", m("MULTIPLY_ADD", m("MULTIPLY_ADD", pu, a2, m("MULTIPLY", pv, b2)), PK["s2"], PK["o2"][0]), drift), c_b.inputs["X"])
+    L.new(m("ADD", m("MULTIPLY_ADD", m("MULTIPLY_ADD", pu, c2, m("MULTIPLY", pv, d2)), PK["s2"], PK["o2"][1]), drift), c_b.inputs["Y"])
+    t_b = N.new("ShaderNodeTexImage")
+    t_b.name = "pudmask_b"
+    t_b.image = _mask_image()
+    t_b.interpolation = "Linear"
+    t_b.extension = "REPEAT"
+    L.new(c_b.outputs[0], t_b.inputs["Vector"])
+    s_b = N.new("ShaderNodeSeparateColor")
+    L.new(t_b.outputs["Color"], s_b.inputs[0])
+    a1, b1, c1, d1 = PK["r1"]
     uvn = N.new("ShaderNodeCombineXYZ")
-    L.new(m("MULTIPLY_ADD", sp.outputs["X"], inv, ox), uvn.inputs["X"])
-    L.new(m("MULTIPLY_ADD", sp.outputs["Y"], inv, oy), uvn.inputs["Y"])
+    L.new(m("ADD", m("MULTIPLY_ADD", pu, a1, m("MULTIPLY", pv, b1)), ox), uvn.inputs["X"])
+    L.new(m("ADD", m("MULTIPLY_ADD", pu, c1, m("MULTIPLY", pv, d1)), oy), uvn.inputs["Y"])
     tex = N.new("ShaderNodeTexImage")
     tex.name = "mask"
     tex.image = _mask_image()
@@ -433,7 +471,9 @@ def _math_group():
     L.new(uvn.outputs[0], tex.inputs["Vector"])
     sepc = N.new("ShaderNodeSeparateColor")
     L.new(tex.outputs["Color"], sepc.inputs[0])
-    n = sepc.outputs[0]
+    pm_ = m("MULTIPLY", m("ADD", sepc.outputs[0], s_b.outputs[0]), 0.5)
+    n = mix(m("MULTIPLY", m("MULTIPLY", pm_, pm_), 2.0), m("SUBTRACT", 1.0, m("MULTIPLY", m("POWER", m("SUBTRACT", 1.0, pm_), 2.0), 2.0)),
+            m("GREATER_THAN", pm_, 0.5))
     t = m("MULTIPLY_ADD", amount, -0.55, 1.0)
     # the sea (ocean.snow_line): no puddles nor film of rain under it or where its waves run (1.75.0: the puddles of the
     # rain showed through the sea, on the sand under it); snow does the same below
@@ -1206,7 +1246,7 @@ def update(s):
         changed = True
     from . import snow
     snow.set_age(r["sage"])                   # (the mantle's material: the same old snow)
-    for nm in ("snowmask", "snowmask2", "snowmask3", "snowmask4", "agemask0", "agemask1"):
+    for nm in ("snowmask", "snowmask2", "snowmask3", "snowmask4", "agemask0", "agemask1", "pudmask_b", "pudmask_s"):
         st = g.nodes.get(nm)
         if st is not None and st.image is None:
             st.image = _mask_image()

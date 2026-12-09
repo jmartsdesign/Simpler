@@ -154,6 +154,11 @@ def project_open(data):
         core.log("SIMPLER_GROUND", "relink failed:", exc)
     if moved:
         core.log("SIMPLER_PATHS", f"{moved} textures taken from the current library folders")
+    try:                              # (1.79.4) mirrored parts imported before: their faces against their normals (black)
+        from . import importer
+        importer.fix_mirrored_normals([o for o in bpy.data.objects if o.type == "MESH" and o.matrix_world.determinant() < 0])
+    except Exception as exc:          # noqa: BLE001
+        core.log("SIMPLER_IMPORT", f"normals at opening failed: {exc}")
     render.setup_device()
     render.STATE.meter_ev, render.STATE.meter_epoch = None, -1     # (the measurement of the framing: of this scene)
     saved = bpy.context.scene.get("simpler_settings")

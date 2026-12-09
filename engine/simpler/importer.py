@@ -95,6 +95,53 @@ def _freeze_pose(obs):
     return max(done, len(animated))
 
 
+def fix_mirrored_normals(obs):
+    """(1.79.4) Faces turned against their own normals - black in the path tracing. Some files (a Sketchfab city in
+    .glb, its mirrored buildings: a node with a negative scale) carry triangles whose winding does not agree with their
+    normals (for a mirrored node the glTF rule wants it reversed; these are not): Blender keeps the file's normals as
+    custom normals and the faces facing the other way, and Cycles, which shades with both, draws them black. The
+    real-time view showed them right (it shades with the normals only). The file's normals are what the author meant:
+    each face whose corners' normals point against it (mean below -0.3) is turned round, its custom normals kept. Any
+    format, any model. Returns how many faces were turned."""
+    import numpy as np
+    done, turned = set(), 0
+    for ob in obs:
+        me = ob.data if ob.type == "MESH" else None
+        if me is None or me in done or me.library is not None:
+            continue
+        done.add(me)
+        if not me.has_custom_normals or not len(me.polygons):
+            continue
+        try:
+            nl, npl = len(me.loops), len(me.polygons)
+            ln = np.empty(nl * 3, np.float32)
+            me.corner_normals.foreach_get("vector", ln)
+            ln = ln.reshape(-1, 3)
+            pn = np.empty(npl * 3, np.float32)
+            me.polygons.foreach_get("normal", pn)
+            pn = pn.reshape(-1, 3)
+            tot = np.empty(npl, np.int64)
+            me.polygons.foreach_get("loop_total", tot)
+            lp = np.repeat(np.arange(npl), tot)
+            mean = np.bincount(lp, (ln * pn[lp]).sum(1), minlength=npl) / np.maximum(tot, 1)
+            bad = np.nonzero(mean < -0.3)[0]
+            if not len(bad):
+                continue
+            lv = np.empty(nl, np.int64)
+            me.loops.foreach_get("vertex_index", lv)
+            keep = {(int(p), int(v)): ln[i] for i, (p, v) in enumerate(zip(lp, lv))}
+            for i in bad:
+                me.polygons[int(i)].flip()
+            me.loops.foreach_get("vertex_index", lv)
+            me.normals_split_custom_set([tuple(keep[(int(p), int(v))]) for p, v in zip(lp, lv)])
+            turned += len(bad)
+        except Exception as exc:  # noqa: BLE001 - a model with black faces rather than none
+            print(f"SIMPLER_IMPORT normals of {me.name}: {exc}", flush=True)
+    if turned:
+        print(f"SIMPLER_IMPORT {turned} faces turned to agree with their normals (mirrored parts)", flush=True)
+    return turned
+
+
 def _drop_bone_shapes(obs):
     """(1.79.3: the shark of a glTF came with a sphere of 2 m at the origin, 74 m from the shark: «frame» and the
     import at the centre of the view aimed between the two) The glTF importer of Blender makes an «Icosphere» to draw
@@ -159,6 +206,7 @@ def _import_model(path, parent_id, texture_folders, merge=False, location=None, 
     progress.update(tr("Organizzazione della gerarchia"), 0.05)
     new_obs = [o for o in bpy.data.objects if o not in before_obs]
     new_obs = _drop_bone_shapes(new_obs)
+    fix_mirrored_normals(new_obs)            # (1.79.4: faces against their normals, black in the path tracing)
     posed = _freeze_pose(new_obs)
     if merge:
         # «Unisci in un solo oggetto»: one mesh with all the materials instead of the tree of pieces (merge.py)

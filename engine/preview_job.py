@@ -537,6 +537,7 @@ def _read_model(path, ext, before):
     # rig taken away below left the pieces in the rest pose of the skeleton
     from simpler import importer
     importer._freeze_pose(new)
+    importer.fix_mirrored_normals(new)        # (1.79.4: faces against their normals, black in the path tracing)
     # cameras, lights and rigs of the file are not part of the model (the pieces keep their place)
     bpy.context.view_layer.update()
     drop = [o for o in new if o.type in ("CAMERA", "LIGHT", "ARMATURE")]

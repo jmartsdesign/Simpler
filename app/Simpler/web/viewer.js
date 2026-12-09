@@ -401,7 +401,14 @@ const WET_SURFACE = `
   }
   float e = 0.01 + 0.3 * wetQ.z;
   if ( wetP.y > 0.0 ) {
-    float n = texture2D( wetMap, vWetPos.xy * wetP.z + wetQ.xy ).r;
+    // (1.79.4, rain.py PUD_NS) two layings of the map turned apart (the second drifting slowly), their mean made even
+    // again: no puddles repeating in rows, as much ground under water
+    vec2 pu0 = vWetPos.xy * wetP.z;
+    float pDr = 0.8 * ( texture2D( wetMap, pu0 * 0.043 + vec2( 0.29, 0.83 ) ).r - 0.5 );
+    float pA = texture2D( wetMap, vec2( 0.9205 * pu0.x - 0.3907 * pu0.y, 0.3907 * pu0.x + 0.9205 * pu0.y ) + wetQ.xy ).r;
+    float pB = texture2D( wetMap, vec2( 0.4848 * pu0.x + 0.8746 * pu0.y, -0.8746 * pu0.x + 0.4848 * pu0.y ) * 0.618 + vec2( 0.67, 0.31 ) + pDr ).r;
+    float pm = 0.5 * ( pA + pB );
+    float n = pm > 0.5 ? 1.0 - 2.0 * ( 1.0 - pm ) * ( 1.0 - pm ) : 2.0 * pm * pm;
     float t = 1.0 - 0.55 * wetP.y;
     float fl = flatUp * min( wetP.y * 50.0, 1.0 ) * ( 1.0 - pv.g );
     wetPud = smoothstep( t - e, t + e, n ) * fl;

@@ -162,10 +162,24 @@ def static_checks():
     lm = mw[mw.find("LibraryMenus ="):mw.find("};", mw.find("LibraryMenus ="))]
     if ('("story"' in lm or '("materials", "simplermats", "Simpler")' not in lm or '("models", "primitives", "Simpler")' not in lm
             or "void RenderGlobalSearch()" not in open(os.path.join(app, "MainWindow.LibrarySearch.cs"), encoding="utf-8").read()
-            # (1.78.4) left the File menu: «Scena di esempio» is its first command
-            or 'Item(L.T("Scena di esempio")' not in open(os.path.join(app, "MainWindow.FileMenu.cs"), encoding="utf-8").read()):
+            # (1.78.4) «Scena di esempio» first in the File menu; now the Home button of the top bar opens the story
+            or 'ShowLibraryTab("story")' not in mw):
         print("FAIL library order: menus by kind with Simpler/I miei/Online, the story in File, the global search", flush=True)
         bad.append("library order")
+    # (1.79.4) the library opens on the last tab used (the story the first time or when that tab is gone), folds to the
+    # row of its menus, a menu chosen opens it again; the Home button still opens the story
+    lr_ = open(os.path.join(app, "MainWindow.LibraryRows.cs"), encoding="utf-8").read()
+    lb_ = open(os.path.join(app, "MainWindow.Library.cs"), encoding="utf-8").read()
+    en_ = open(os.path.join(app, "L.En.cs"), encoding="utf-8").read()
+    if ("public string LibraryTab" not in open(os.path.join(app, "Engine.cs"), encoding="utf-8").read()
+            or "_libraryTab = _savedLibraryTab = StartLibraryTab(st.LibraryTab);" not in mw or "SetLibraryCollapsed(st.LibraryCollapsed, save: false);" not in mw
+            or "if (st.LastSeenVersion != SettingsDialog.Version)" not in mw
+            or "if (_libraryCollapsed) SetLibraryCollapsed(false);" not in mw or "tabs.Children.Add(LibraryFoldButton());" not in mw
+            or 'ShowLibraryTab("story")' not in mw or "RememberLibraryTab();" not in lb_
+            or 'LibraryTabExists(saved!) ? saved! : "story"' not in lr_ or "_libraryResizer = bar;" not in lr_
+            or '["Chiudi la libreria: restano solo i menu"]' not in en_ or '["Apri la libreria"]' not in en_):
+        print("FAIL library bar: last tab, folding or Home to the story not as agreed", flush=True)
+        bad.append("library bar")
     if ("SceneToVegetation(" not in open(os.path.join(app, "MainWindow.Tree.cs"), encoding="utf-8").read()
             or "SceneToVegetation(" not in ol or "def scene_vegetation(" not in eng_m
             or not os.path.isfile(os.path.join(app, "import_wizard_veg.jpg")) or '"import_wizard_veg.jpg"' not in iw):
@@ -420,7 +434,7 @@ def static_checks():
     # it names); «Scena di esempio» in the File menu opens the start box of the library, not the scene
     fm_ = open(os.path.join(ROOT, "app", "Simpler", "MainWindow.FileMenu.cs"), encoding="utf-8").read()
     if ("tiles.Children.Add(FreeTile());" not in st_ or "OpenOutside(e.Uri, page)" not in idx or "/simpler/free/" not in idx
-            or 'Item(L.T("Scena di esempio"), "", () => { _libraryTab = "story"; RenderLibrary();' not in fm_
+            or 'ShowLibraryTab("story"); return Task.CompletedTask;' not in open(os.path.join(ROOT, "app", "Simpler", "MainWindow.cs"), encoding="utf-8").read()
             or not os.path.exists(os.path.join(ROOT, "server", "free", "index.php"))):
         print("FAIL free models tile or the example scene menu not as agreed", flush=True)
         bad.append("free models")
@@ -1107,7 +1121,9 @@ def static_checks():
         bad.append("gpl licence")
     # (1.78.4) the folder path on its own row above the menus
     mw = open(os.path.join(ROOT, "app", "Simpler", "MainWindow.cs"), encoding="utf-8").read()
-    if "tabs.Children.Add(_libraryCrumbs)" in mw or "panel.Children.Add(crumbRow);" not in mw or mw.find("panel.Children.Add(crumbRow);") > mw.find("panel.Children.Add(tabs);"):
+    # (1.79.4) the row of the menus is «row» now (menus, then the search to the right edge)
+    if "tabs.Children.Add(_libraryCrumbs)" in mw or "panel.Children.Add(crumbRow);" not in mw or "panel.Children.Add(row);" not in mw \
+            or mw.find("panel.Children.Add(crumbRow);") > mw.find("panel.Children.Add(row);") or "HookLibrarySearchFit(row, tabs, " not in mw:
         print("FAIL folder path not on its own row above the library menus", flush=True)
         bad.append("crumbs row")
     # (1.78.4) «Elimina» in the

@@ -2165,6 +2165,8 @@ namespace Simpler
             ["Salva le distribuzioni selezionate"] = "Save the selected distributions",
             ["Scatter"] = "Scatter",
             ["Perché esiste Simpler"] = "Why Simpler exists",
+            ["Apri la libreria"] = "Open the library",
+            ["Chiudi la libreria: restano solo i menu"] = "Fold the library: only its menus stay",
             ["Blender, ma più semplice"] = "Blender, but simpler",
             ["Sito ufficiale Simpler"] = "Simpler official website",
             ["Questo progetto è stato salvato con Simpler {0}, più recente di questa versione ({1}).\nSi è aperto, ma alcune cose potrebbero mancare o non apparire come previsto. Per lavorarci senza sorprese aggiorna Simpler dal sito ufficiale."] = "This project was saved with Simpler {0}, newer than this version ({1}).\nIt is open, but some things may be missing or not look as expected. To work on it without surprises, update Simpler from the official website.",

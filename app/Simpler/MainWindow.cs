@@ -83,6 +83,7 @@ namespace Simpler
             var kind = id is "mymaterials" ? "material" : id is "objects" or "myplants" or "simplerplants" or "primitives" or "packplants" or "packmodels" ? "model"
                      : id is "ecosystems" or "simplereco" ? "eco" : "";
             if (_libClip != null && _libClip.Scope != kind) _libClip = null;
+            if (_libraryCollapsed) SetLibraryCollapsed(false);      // (a tab chosen with the library folded opens it)
             _libraryTab = id;
             RenderLibrary();
         }
@@ -150,7 +151,7 @@ namespace Simpler
         string _engineLabel = "";
         string _quality = "alta";
         bool _caustics;
-        string _libraryTab = "story";           // (Simpler opens on its story: why it exists, by whom, where to read more)
+        string _libraryTab = "story";           // (the first time Simpler opens on its story; then (1.79.4) on the last tab used: BuildLibrary)
         JsonArray _materials = new JsonArray(), _environments = new JsonArray();
 
         public MainWindow(string? openAtStart, SplashWindow? splash = null)
@@ -885,6 +886,7 @@ namespace Simpler
         {
             var panel = new DockPanel { Background = Theme.B(Theme.Panel) };
             var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(14, 10, 14, 6) };
+            tabs.Children.Add(LibraryFoldButton());
             // the menus by kind (models, materials, decals: from the internet or yours), then HDRI, lights, scenes, AI
             foreach (var menu in LibraryMenus.Select(m => m.menu).Distinct())
             {
@@ -920,11 +922,13 @@ namespace Simpler
             _librarySearch.TextChanged += (_, __) =>
             {
                 if (_searchSwitching) return;           // (another tab's own text put back: RenderLibrary is running)
+                if (_libraryCollapsed && _librarySearch.Text.Length > 0) SetLibraryCollapsed(false);
                 _searchByTab[_libraryTab] = _librarySearch.Text;
                 if (_libraryTab is "materials" or "mymaterials" or "simplermats" or "search" or "polyhaven" or "objects" or "myplants" or "simplerplants" or "primitives" or "packplants" or "packmodels" or "phmodels" or "hdri" or "mydecals" or "simplerdecals" or "acgdecals") RenderLibrary();   // search looks inside every folder
                 else FilterLibrary();
             };
-            tabs.Children.Add(_librarySearch);
+            // (1.79.4) the search on the right of the row, as wide as the room the menus leave (HookLibrarySearchFit)
+            _librarySearch.Margin = new Thickness(6, 0, 0, 0);
             // (1.78.4) the path of the folders on its own row above the menus, from the left, always the same height (the
             // 3D view does not change size from one section to another); a long path shows its end
             _libraryCrumbs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
@@ -934,19 +938,38 @@ namespace Simpler
             var crumbRow = new Border { Height = 30, Margin = new Thickness(14, 8, 14, 0), Child = _libraryCrumbScroll };
             DockPanel.SetDock(crumbRow, Dock.Top);
             panel.Children.Add(crumbRow);
-            tabs.Margin = new Thickness(14, 4, 14, 6);
-            _libraryHint = Theme.Label(L.T("Seleziona un oggetto e clicca un materiale per applicarlo"), 12, Theme.TextFaint);
-            _libraryHint.Margin = new Thickness(14, 0, 0, 0);
-            _libraryHint.VerticalAlignment = VerticalAlignment.Center;
-            tabs.Children.Add(_libraryHint);
-            DockPanel.SetDock(tabs, Dock.Top);
-            panel.Children.Add(tabs);
+            _libraryCrumbRow = crumbRow;
+            tabs.Margin = new Thickness(0);
+            // (1.79.4, as the DEV 1.88.15) no more the line of help after the menus (its text is still set per section,
+            // not shown): the search takes that room, to the right edge
+            _libraryHint = Theme.Label("", 12, Theme.TextFaint);
+            var row = new DockPanel { Margin = new Thickness(14, 4, 14, 6), LastChildFill = true };
+            DockPanel.SetDock(_librarySearch, Dock.Right);
+            row.Children.Add(_librarySearch);
+            row.Children.Add(new ScrollViewer { Content = tabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                                                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
+            DockPanel.SetDock(row, Dock.Top);
+            panel.Children.Add(row);
+            HookLibrarySearchFit(row, tabs, null);
             _libraryTiles = new WrapPanel { Orientation = Orientation.Vertical, Margin = new Thickness(10, 0, 10, 10) };
             var st = Settings.Load();
             SetLibraryRows(st.LibraryRows > 0 ? st.LibraryRows : st.LibraryHeight >= 470 ? 3 : st.LibraryHeight >= 330 ? 2 : 1, save: false);
             _libraryScroller = new ScrollViewer { Content = _libraryTiles, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
             HookLibraryPaste();
             panel.Children.Add(_libraryScroller);
+            // (1.79.4) on the last tab used and folded or not as it was left (a user: «la barra è un ostacolo al lavoro»);
+            // the first start of a new version on its Home, open (ShowNotesOnFirstRun marks the version as seen later)
+            if (st.LastSeenVersion != SettingsDialog.Version)
+            {
+                _libraryTab = "story";
+                _savedLibraryTab = "";              // (saved at the first RenderLibrary: the last tab is the story now)
+                SetLibraryCollapsed(false, save: st.LibraryCollapsed);
+            }
+            else
+            {
+                _libraryTab = _savedLibraryTab = StartLibraryTab(st.LibraryTab);
+                SetLibraryCollapsed(st.LibraryCollapsed, save: false);
+            }
             return new Border { Child = panel };
         }
 

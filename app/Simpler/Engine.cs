@@ -430,6 +430,8 @@ namespace Simpler
         public double RightPanelWidth { get; set; } = 366;
         public double LibraryHeight { get; set; } = 200;     // (1.2.2; replaced by LibraryRows)
         public int LibraryRows { get; set; } = 0;              // rows of tiles in the bottom library: 1-3 (0 = not chosen yet)
+        public string LibraryTab { get; set; } = "";           // (1.79.4) the last tab of the library ("" = none yet: the story)
+        public bool LibraryCollapsed { get; set; }              // (1.79.4) the library folded to the row of its menus
         public System.Collections.Generic.List<string> CollapsedSections { get; set; } = new();   // (no longer used: 1.17.7)
         public System.Collections.Generic.List<string> OpenAdvanced { get; set; } = new();        // (no longer used: 1.17.7)
         public string AiModel { get; set; } = "";               // AI panel: image model ("" = the best one found)

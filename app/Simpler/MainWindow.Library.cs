@@ -53,6 +53,7 @@ namespace Simpler
             if (_libraryTab == "mymaterials" && (_matFolder == SimplerMats || _matFolder.StartsWith(SimplerMats + "/"))) _matFolder = "";
             // (1.68.3: the primitives are an entry of the 3D models menu again, no more a folder of the personal ones)
             if (_libraryTab == "objects" && _objFolder == PrimitiveFolder) { _libraryTab = "primitives"; _objFolder = ""; }
+            RememberLibraryTab();
             SearchForTab();
             foreach (var (menu, b) in _libraryMenuButtons)
             {

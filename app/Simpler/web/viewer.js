@@ -1033,6 +1033,10 @@ function standInOf(x) {
   if (x.emissive && x.emissiveIntensity > 0 && (x.emissive.r + x.emissive.g + x.emissive.b) > 0) st.color.add(x.emissive.clone().multiplyScalar(Math.min(1, x.emissiveIntensity)));
   st.name = x.name;
   st.userData.smartCheap = true; st.userData.dry = true; st.userData.smartOf = x;
+  // (1.79.4) its pictures still on their way (lateMap): the stand-in gets them too when they come (it stayed white)
+  for (const pr of x._mapWaits || []) {
+    pr.then(([slot, tex]) => { if ((slot === 'map' || slot === 'alphaMap') && st[slot] == null) { st[slot] = tex; st.needsUpdate = true; invalidate(400); } }, () => {});
+  }
   _standIns.set(x, st);
   return st;
 }
@@ -3682,7 +3686,10 @@ function loadImage(name, rev, px) {
     // (a failed load is not kept: a texture missing at the opening and linked again later loads at the next try)
     img.onerror = (e) => {
       if (tries < 5 && texCache.get(key) === pr) { const t = ++tries; setTimeout(() => { img.src = url + '&try=' + t; }, 750 * 2 ** t); return; }
-      if (texCache.get(key) === pr) texCache.delete(key); reject(e);
+      if (texCache.get(key) === pr) texCache.delete(key);
+      // (1.79.4) written in the log: a material without its picture in the view leaves a trace (it was silent)
+      try { viewLog(`picture «${name}» not received from the engine after ${tries + 1} tries: its materials are drawn without it`); } catch { }
+      reject(e);
     };
     img.src = url;
   });
@@ -4095,6 +4102,25 @@ roughnessFactor = clamp(roughnessFactor + grMask * grRough, 0.0, 1.0);
   };
   m.customProgramCacheKey = () => 'gr1' + (g.paint ? 'p' : '') + (prevKey ? prevKey.call(m) : '');
 }
+// (1.79.4) clone() of a material of Simpler: the copy, and the pictures still on their way put on it as they arrive
+// (where the copy has none of its own in that slot)
+function cloneFollowingMaps() {
+  const c = Object.getPrototypeOf(this).clone.call(this);
+  c._mapWaits = this._mapWaits;
+  c.clone = cloneFollowingMaps;
+  for (const pr of this._mapWaits || []) {
+    pr.then(([slot, tex]) => { if (c[slot] == null) { c[slot] = tex; c.needsUpdate = true; invalidate(400); } }, () => {});
+  }
+  return c;
+}
+// (1.79.4) a picture that comes later into a slot of the material m (map, roughnessMap, sheenColorMap…): put on m and
+// on every copy of m made in the meantime or later
+function lateMap(m, slot, promise) {
+  if (!m._mapWaits) { m._mapWaits = []; m.clone = cloneFollowingMaps; }
+  const pr = promise.then((tex) => { m[slot] = tex; m.needsUpdate = true; invalidate(400); return [slot, tex]; });
+  pr.catch(() => {});
+  m._mapWaits.push(pr);
+}
 function simplerMaterial(p, m) {
   const uv = p.uv || {};
   const maps = p.maps || {};
@@ -4103,7 +4129,9 @@ function simplerMaterial(p, m) {
   else if (uv.antitile) useAntitileUV(m, uv);
   if (!tri && uv.perPiece) usePieceUV(m);
   // three.js needs a uv set to enable maps even with the triplanar projection (uv0 of the mesh)
-  const assign = (slot, promise) => promise.then((tex) => { m[slot] = tex; m.needsUpdate = true; }).catch(() => {});
+  // (1.79.4) the pictures arrive later (loadImage): a copy of this material made meanwhile (the rain's dry places,
+  // any clone) gets them too when they come - it stayed without, drawn white
+  const assign = (slot, promise) => lateMap(m, slot, promise);
   if (maps.color) assign('map', loadImage(maps.color.image, maps.color.rev).then((img) => makeTexture(img, true, uv)));
   if (maps.roughness) { m.roughness = 1; assign('roughnessMap', loadImage(maps.roughness.image, maps.roughness.rev).then((img) => makeTexture(bakeScalar(img, maps.roughness, p.roughness ?? 0.5), false, uv, maps.roughness.scale))); }
   if (maps.metallic) { m.metalness = 1; assign('metalnessMap', loadImage(maps.metallic.image, maps.metallic.rev).then((img) => makeTexture(bakeScalar(img, maps.metallic, p.metallic ?? 0), false, uv, maps.metallic.scale))); }
@@ -4277,7 +4305,7 @@ void main() {`).replace('#include <emissivemap_fragment>', `#include <emissivema
 // opaque edge on, the sun through it as for the leaves.
 function useFabric(m, f, uv, tri) {
   if (f.fuzzMask && (m.sheen || 0) > 0) {
-    loadImage(f.fuzzMask.image, f.fuzzMask.rev).then((img) => { m.sheenColorMap = makeTexture(bakeScalar(img, f.fuzzMask, 1), false, uv, f.fuzzMask.scale); m.needsUpdate = true; invalidate(); }).catch(() => {});
+    lateMap(m, 'sheenColorMap', loadImage(f.fuzzMask.image, f.fuzzMask.rev).then((img) => makeTexture(bakeScalar(img, f.fuzzMask, 1), false, uv, f.fuzzMask.scale)));
   }
   const un = { faSee: { value: f.thin ? (f.see ?? 0.6) : 0 }, faEdge: { value: f.edge ?? 0.6 }, faTr: { value: f.thin ? (f.light ?? 0.5) : 0 },
                faTint: { value: _grBlack }, faHasT: { value: 0 }, faTintCol: { value: new THREE.Vector3(...(f.tint || [1, 1, 1])) } };

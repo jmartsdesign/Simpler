@@ -409,6 +409,80 @@ def _aimed_grid(u0, u1, v0, v1, n_rays, on_target):
     return U, V, tri, spacing
 
 
+SHADE_CELLS = 24           # (1.79.4) the shade of what was left out of the BVH: looked at on this many cells a side per glass
+
+
+def _slab(o, d, a, b):
+    """The ray o + t d (t > 0) meets the box a..b."""
+    t0, t1 = 0.0, 1e30
+    for i in range(3):
+        if abs(d[i]) < 1e-12:
+            if o[i] < a[i] or o[i] > b[i]:
+                return False
+            continue
+        ta, tb = (a[i] - o[i]) / d[i], (b[i] - o[i]) / d[i]
+        if ta > tb:
+            ta, tb = tb, ta
+        t0, t1 = max(t0, ta), min(t1, tb)
+        if t0 > t1:
+            return False
+    return True
+
+
+def shade_mask(pieces, starts_of, d_sun, far=200.0):
+    """(1.79.4) The light of the sun that reaches each start (n x 3, rgb: 1 = all, 0 = none) through the pieces left
+    out of the BVH (refcaustics.SHADE_LEFT: too heavy for its budget) - each piece asked with its own ray_cast (Blender
+    keeps a BVH per mesh); a glass among them lets its light through as the windows do (glass.light_filter).
+    Before, they were not looked at: a glass in the shade of the walls and the ceiling threw its light as in the sun."""
+    from . import glass as _glass
+    from mathutils import Matrix
+    starts = np.asarray(starts_of, np.float64)
+    out = np.ones((len(starts), 3))
+    if not pieces or not len(starts):
+        return out
+    dg = bpy.context.evaluated_depsgraph_get()
+    up = -Vector(d_sun).normalized()                  # (towards the sun)
+    cand = []
+    for orig, mw in pieces:
+        ev = orig.evaluated_get(dg)
+        M = Matrix([list(r) for r in mw])
+        pts = [M @ Vector(c) for c in ev.bound_box]
+        a = Vector(map(min, *pts)); b = Vector(map(max, *pts))
+        cand.append((orig, ev, M, M.inverted_safe(), a, b))
+    for i, p in enumerate(starts):
+        o = Vector(p)
+        f = np.ones(3)
+        for orig, ev, M, Mi, a, b in cand:
+            if not _slab(o, up, a, b):
+                continue
+            lo_ = Mi @ o; ld = (Mi.to_3x3() @ up)
+            k = ld.length
+            if k < 1e-12:
+                continue
+            ld = ld / k
+            dist = far * k
+            for _hop in range(4):
+                ok, loc, _n, idx = ev.ray_cast(lo_, ld, distance=dist)
+                if not ok:
+                    break
+                me = ev.data
+                mi = me.polygons[idx].material_index if 0 <= idx < len(me.polygons) else 0
+                mat = orig.material_slots[mi].material if mi < len(orig.material_slots) else None
+                lf = _glass.light_filter(mat)
+                if lf is None:
+                    f[:] = 0.0
+                    break
+                f = f * np.clip(np.array(lf[1], np.float64), 0.0, 1.0) * lf[0]
+                dist -= (loc - lo_).length + 1e-4
+                lo_ = loc + ld * 1e-4
+                if dist <= 0:
+                    break
+            if f.max() < 1e-3:
+                break
+        out[i] = f
+    return out
+
+
 def trace(glasses, lights, final=False, progress=None):
     """Returns (dict of arrays as refcaustics._trace, rays, owners, offsets) or None."""
     from . import refcaustics as rc
@@ -513,6 +587,21 @@ def trace(glasses, lights, final=False, progress=None):
                 first = float(dist.max()) + size
             cell = 0.5 * spacing * spacing
             irr_t = (irr[tri[:, 0]] + irr[tri[:, 1]] + irr[tri[:, 2]]) / 3.0
+            # (1.79.4) the shade of the heavy pieces left out of the BVH: on a coarse grid of the glass, per ray its cell
+            lit = None
+            if sun and rc.SHADE_LEFT:
+                nc = SHADE_CELLS
+                cu = np.clip(((U - u0) / max(u1 - u0, 1e-9) * nc).astype(np.int64), 0, nc - 1)
+                cv = np.clip(((Vv - v0) / max(v1 - v0, 1e-9) * nc).astype(np.int64), 0, nc - 1)
+                cid = cu * nc + cv
+                used = np.unique(cid)
+                cs_u = (used // nc + 0.5) / nc * (u1 - u0) + u0
+                cs_v = (used % nc + 0.5) / nc * (v1 - v0) + v0
+                cst = np.array(cen)[None, :] + cs_u[:, None] * np.array(u)[None, :] + cs_v[:, None] * np.array(v)[None, :] \
+                    - np.array(d0)[None, :] * back
+                fm = shade_mask(rc.SHADE_LEFT, cst, d0)
+                lit = np.zeros((nc * nc, 3)); lit[used] = fm
+                lit = lit[cid]
             for bi, (ior, bw) in enumerate(bands):
                 ok = np.zeros(nvt, bool); hit = np.zeros((nvt, 3)); hn = np.zeros((nvt, 3)); hd = np.zeros(nvt)
                 hidx = np.full(nvt, -1, np.int64); wt = np.zeros((nvt, 3)); ev = np.zeros(nvt, np.int32)
@@ -539,6 +628,10 @@ def trace(glasses, lights, final=False, progress=None):
                             # (1.79.3) the light that a window lets through: its share and colour (it went on at full
                             # strength - brighter than the sun on the floor beside it)
                             through = np.asarray(f, np.float64)
+                        if lit is not None:
+                            if lit[i].max() < 1e-3:
+                                continue
+                            through = through * lit[i]
                     else:
                         o = L; d = Vector(dirs[i])
                     rays += 1

@@ -281,6 +281,7 @@ def _subdivide(co, no, tri):
 
 
 META = []          # (owner, world matrix as numpy, evaluated mesh) of the last BVH, in the order of its offsets
+SHADE_LEFT = []    # (1.79.4) (owner, world matrix) of what stands between the box and a light but was left out of the last BVH
 
 
 def _glass_pass(idx, loc, offsets):
@@ -377,15 +378,20 @@ def _blockers_box(lo, hi, max_tris=4_000_000, skip=(), toward=()):
             continue
         gap = math.sqrt(sum(max(0.0, a[i] - hi[i], lo[i] - b[i]) ** 2 for i in range(3)))
         cand.append((0 if first else 1, gap, len(me.polygons) * 2, orig, mw, me))
-    cand.sort(key=lambda c: (c[0], c[1]))
+    # (1.79.4) what shades: the lightest first (a wall, the ceiling: thousands of triangles, they shade the most),
+    # the heaviest left out if the budget is short (taken by distance, a ceiling lamp of 2.5 M triangles inside the room
+    # used it up and the walls and the ceiling were left out: the glasses in the shade had the sun - AI52_002)
+    cand.sort(key=lambda c: (c[0], c[2] if c[0] == 0 else c[1]))
     shade_budget, budget = max(max_tris, SHADE_TRIS), max_tris
     verts, polys, owners, offsets = [], [], [], []
     META.clear()
+    SHADE_LEFT.clear()
     nv, npoly, left_out, shade_out = 0, 0, 0, 0
     for group, gap, est, orig, mw, me in cand:
         if group == 0:
             if est > shade_budget:
                 left_out += 1; shade_out += 1
+                SHADE_LEFT.append((orig, mw.copy()))     # (glasscaustics.shade_mask looks at them one by one)
                 continue
             shade_budget -= est
         elif est > budget:
@@ -403,7 +409,7 @@ def _blockers_box(lo, hi, max_tris=4_000_000, skip=(), toward=()):
         budget -= len(me.loop_triangles)       # (what shades counts for the others too: they get what is left)
     if left_out:
         log("SIMPLER_REFCAUSTICS", f"{left_out} far or heavy pieces left out ({max_tris / 1e6:.0f} M triangles used)"
-            + (f", {shade_out} of them between the glass and the light: its light may be wrong" if shade_out else ""))
+            + (f", {shade_out} of them between the glass and the light (their shade looked at one by one)" if shade_out else ""))
     if not verts:
         return None, [], np.zeros(0, np.int64)
     V = np.concatenate(verts); P = np.concatenate(polys)

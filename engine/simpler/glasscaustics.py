@@ -108,6 +108,19 @@ def _metal_of(mat):
     return tuple(min(1.0, max(0.0, c)) for c in col), rough
 
 
+def _see_through(ob):
+    """(1.79.4) Every material of the object almost all transparent (Principled «Alpha» under 0.5, not linked)."""
+    mats = [sl.material for sl in ob.material_slots]
+    if not mats:
+        return False
+    for m in mats:
+        b = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None) if m is not None and m.node_tree else None
+        a = b.inputs.get("Alpha") if b is not None else None
+        if a is None or a.is_linked or float(a.default_value) >= 0.5:
+            return False
+    return True
+
+
 def _is_metal(ob):
     from .core import INTERNAL_KEY
     if ob.type != "MESH" or ob.get("simpler_trashed") or ob.get(INTERNAL_KEY) or ob.get("simpler_twin") or ob.hide_render:
@@ -254,6 +267,12 @@ def _follow(ray_cast, origin, direction, first_limit, reach, owner_of, glass, ta
             return 0, None, None, 0.0, -1, 0.0, events, refl
         k = owner_of(idx)
         data = glass.get(k, False)
+        if data is False and glass.get(("see", k)):
+            # (1.79.4) almost all transparent (the liquid in a bottle, alpha 0.03): the light goes on through it -
+            # it landed there and the liquid glowed as if lit from inside
+            pos = loc + d * eps
+            limit = max(limit - dist, eps)
+            continue
         if data is False:                       # not glass
             if events == 0:
                 return 0, None, None, 0.0, -1, 0.0, 0, None          # (the glass is not what this ray meets)
@@ -409,6 +428,7 @@ def _aimed_grid(u0, u1, v0, v1, n_rays, on_target):
     return U, V, tri, spacing
 
 
+SUN_LAYERS = 12           # (1.79.4) glass surfaces looked through towards the sun (a bottle: its two walls, its liquid…)
 SHADE_CELLS = 24           # (1.79.4) the shade of what was left out of the BVH: looked at on this many cells a side per glass
 
 
@@ -429,7 +449,7 @@ def _slab(o, d, a, b):
     return True
 
 
-def shade_mask(pieces, starts_of, d_sun, far=200.0):
+def shade_mask(pieces, starts_of, d_sun, far=200.0, lamp=None):
     """(1.79.4) The light of the sun that reaches each start (n x 3, rgb: 1 = all, 0 = none) through the pieces left
     out of the BVH (refcaustics.SHADE_LEFT: too heavy for its budget) - each piece asked with its own ray_cast (Blender
     keeps a BVH per mesh); a glass among them lets its light through as the windows do (glass.light_filter).
@@ -441,7 +461,7 @@ def shade_mask(pieces, starts_of, d_sun, far=200.0):
     if not pieces or not len(starts):
         return out
     dg = bpy.context.evaluated_depsgraph_get()
-    up = -Vector(d_sun).normalized()                  # (towards the sun)
+    up = -Vector(d_sun).normalized()                  # (towards the sun; lamp: towards the lamp from each start)
     cand = []
     for orig, mw in pieces:
         ev = orig.evaluated_get(dg)
@@ -452,6 +472,12 @@ def shade_mask(pieces, starts_of, d_sun, far=200.0):
     for i, p in enumerate(starts):
         o = Vector(p)
         f = np.ones(3)
+        if lamp is not None:
+            up = Vector(lamp) - o
+            far = up.length
+            if far < 1e-6:
+                continue
+            up = up / far
         for orig, ev, M, Mi, a, b in cand:
             if not _slab(o, up, a, b):
                 continue
@@ -513,6 +539,9 @@ def trace(glasses, lights, final=False, progress=None):
                 glass[("metal", k)] = True
     if not glass:
         return None
+    for k, ow in enumerate(owners):             # (1.79.4) what the light goes through as if it were not there
+        if ow.name not in names and _see_through(ow):
+            glass[("see", k)] = True
     for k in [k for k in glass if not isinstance(k, tuple)]:
         if not glass.get(("metal", k), False):
             b_, t_, _r = _optics(owners[k])
@@ -589,7 +618,7 @@ def trace(glasses, lights, final=False, progress=None):
             irr_t = (irr[tri[:, 0]] + irr[tri[:, 1]] + irr[tri[:, 2]]) / 3.0
             # (1.79.4) the shade of the heavy pieces left out of the BVH: on a coarse grid of the glass, per ray its cell
             lit = None
-            if sun and rc.SHADE_LEFT:
+            if rc.SHADE_LEFT:                    # (1.79.4: the lamps too)
                 nc = SHADE_CELLS
                 cu = np.clip(((U - u0) / max(u1 - u0, 1e-9) * nc).astype(np.int64), 0, nc - 1)
                 cv = np.clip(((Vv - v0) / max(v1 - v0, 1e-9) * nc).astype(np.int64), 0, nc - 1)
@@ -599,7 +628,9 @@ def trace(glasses, lights, final=False, progress=None):
                 cs_v = (used % nc + 0.5) / nc * (v1 - v0) + v0
                 cst = np.array(cen)[None, :] + cs_u[:, None] * np.array(u)[None, :] + cs_v[:, None] * np.array(v)[None, :] \
                     - np.array(d0)[None, :] * back
-                fm = shade_mask(rc.SHADE_LEFT, cst, d0)
+                if not sun:
+                    cst = cst + np.array(d0)[None, :] * back       # (on the glass: the lamp is looked for from there)
+                fm = shade_mask(rc.SHADE_LEFT, cst, d0, lamp=None if sun else tuple(L))
                 lit = np.zeros((nc * nc, 3)); lit[used] = fm
                 lit = lit[cid]
             for bi, (ior, bw) in enumerate(bands):
@@ -621,19 +652,42 @@ def trace(glasses, lights, final=False, progress=None):
                             # light, through this glass too - here it was counted a second time, as plain sunlight (a
                             # yellow patch behind a red bottle, no green where yellow and blue glass overlap)
                             continue
-                        if sh is not None and glass.get(owner_of(six), False) is False:
+                        shaded = False
+                        left_ = 200.0
+                        for _layer in range(SUN_LAYERS):
+                            if sh is None:
+                                break
+                            if glass.get(owner_of(six), False) is not False:
+                                shaded = True            # (a caster further on: its own grid has that light)
+                                break
                             f = rc._glass_pass(six, sh, offsets)
                             if f is None or f.max() < 1e-3:
-                                continue
+                                shaded = True
+                                break
                             # (1.79.3) the light that a window lets through: its share and colour (it went on at full
                             # strength - brighter than the sun on the floor beside it)
-                            through = np.asarray(f, np.float64)
+                            through = through * np.asarray(f, np.float64)
+                            # (1.79.4) and what is beyond it: before, the first glass met towards the sun was taken
+                            # for the last thing - a bottle behind another one, under the ceiling, had the sun
+                            # through the other bottle and the ceiling was never looked at (AI52_002, the shelf)
+                            left_ -= _dist + 2e-5
+                            if left_ <= 0:
+                                break
+                            sh, _n, six, _dist = ray_cast(sh + (-d0) * 2e-5, -d0, left_)
+                        else:
+                            shaded = sh is not None
+                        if shaded:
+                            continue
                         if lit is not None:
                             if lit[i].max() < 1e-3:
                                 continue
                             through = through * lit[i]
                     else:
                         o = L; d = Vector(dirs[i])
+                        if lit is not None:              # (1.79.4) a heavy piece left out between the lamp and the glass
+                            if lit[i].max() < 1e-3:
+                                continue
+                            through = lit[i]
                     rays += 1
                     kind, loc, nrm, dist_, ix, w, e, refl = _follow(ray_cast, o, d, first, reach, owner_of, glass, k, ior)
                     if kind == 1:
@@ -641,6 +695,14 @@ def trace(glasses, lights, final=False, progress=None):
                         wt[i] = ((mcol ** e) if is_metal else w) * through      # (a metal: its colour at every reflection)
                     if refl is not None and bi == 0 and not is_metal and reflect_on:
                         rl, rn, rix, rdist = ray_cast(refl[0], refl[1], reach)
+                        for _hop in range(8):           # (1.79.4) through what is almost all transparent
+                            if rl is None or not glass.get(("see", owner_of(rix))):
+                                break
+                            r2 = ray_cast(rl + refl[1] * 2e-5, refl[1], max(reach - rdist, 2e-5))
+                            if r2[0] is None:
+                                rl = None
+                                break
+                            rl, rn, rix, rdist = r2[0], r2[1], r2[2], rdist + r2[3]
                         if rl is not None and glass.get(owner_of(rix), False) is False:
                             if rn.dot(refl[1]) > 0.0:
                                 rn = -rn

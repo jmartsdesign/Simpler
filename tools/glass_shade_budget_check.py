@@ -8,7 +8,9 @@ that what shades does not all fit. Cases:
 - CEILING: a ceiling (a few triangles) over the room and, beside the glass, a heavy ball (closer to the glasses, it
   came first and used the budget): the glass is in the shade - no light (before: as in the sun);
 - HEAVY: only a heavy slab between the glass and the sun, too heavy for the budget: no light (looked at by itself);
-- WINDOW: the heavy slab is of clear glass: the light goes on through it (rays > 0).
+- WINDOW: the heavy slab is of clear glass: the light goes on through it (rays > 0);
+- PANE AND ROOF (1.79.4): the clear pane and, beyond it, an opaque roof: no light;
+- LAMP (1.79.4): a lamp instead of the sun, the heavy slab between: no light; without the slab: light.
 Prints GLASSSHADE_OK or GLASSSHADE_FAIL <why>."""
 import math
 import os
@@ -128,6 +130,31 @@ try:
     n = rays_of("WINDOW")
     if n < 0.3 * open_n:
         bad.append(f"WINDOW: the light through a clear pane did not go on ({n} rays, {open_n} in the open)")
+    # PANE AND ROOF (1.79.4): the pane of clear glass, and beyond it towards the sun an opaque roof: no light (before:
+    # the pane was taken for the last thing on the way, the roof never looked at)
+    bpy.ops.mesh.primitive_plane_add(size=1.0, location=tuple(up * 1.6))
+    proof = bpy.context.object; proof.name = "Roof"; proof.rotation_euler = (math.radians(50.0), 0.0, 0.0)
+    proof.data.materials.append(plain_mat("Roof")); core.ensure_id(proof)
+    rc.SHADE_TRIS = 2_000_000
+    rc._blockers_box = real_box                      # (all of it in the BVH: only the way through the pane counts)
+    bpy.context.view_layer.update()
+    n = rays_of("PANE AND ROOF")
+    if n > 0.02 * open_n:
+        bad.append(f"PANE AND ROOF: the glass threw the sun through a pane with a roof beyond it ({n} rays)")
+    bpy.data.objects.remove(proof)
+    # LAMP: a lamp over the glass instead of the sun; the heavy slab (opaque) between them: no light; without: light
+    slab.data.materials.clear(); slab.data.materials.append(plain_mat("Slab2"))
+    bpy.data.objects.remove(sun)
+    lamp = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "POINT")); bpy.context.scene.collection.objects.link(lamp)
+    lamp.location = tuple(up * 2.0); lamp.data.energy = 200.0; lamp.data.shadow_soft_size = 0.02
+    bpy.context.view_layer.update()
+    n_shut = rays_of("LAMP behind the slab")
+    slab.hide_render = True; slab.hide_set(True); bpy.context.view_layer.update()
+    n_open = rays_of("LAMP open")
+    if n_open <= 0:
+        bad.append("LAMP: no light through the glass from a lamp in the open")
+    elif n_shut > 0.02 * n_open:
+        bad.append(f"LAMP: the glass behind a heavy slab threw the lamp's light ({n_shut} rays, {n_open} in the open)")
 except Exception as exc:  # noqa: BLE001
     import traceback
     traceback.print_exc()

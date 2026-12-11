@@ -54,8 +54,17 @@ def level(final):
     return "express" if final == "express" else ("final" if final else "view")
 
 GROUP = "Simpler Reflected Caustics"
-GROUP_VERSION = 2       # 2 (18/11): each facing weighted by the surface's own normal (before: all or nothing)
+GROUP_VERSION = 3       # 2 (18/11): each facing weighted by the surface's own normal (before: all or nothing)
+                        # 3 (1.79.4): the light only on the object it landed on (RC_ID, the «id» image of each slot)
 TAG = "simpler_refcaustics"
+RC_ID = "simpler_rc_id"  # (1.79.4) object property: the number of a receiver, as written in the «id» images
+
+
+def rc_id(name):
+    """(1.79.4) The number of the object «name» in the «id» images of the light: the same for the same name at every
+    quality and every time (the light of another quality taken again finds its objects), exact in a 32-bit float."""
+    import zlib
+    return float(zlib.crc32(name.encode("utf-8")) % 16_000_000 + 1)
 IMG_TAG = "simpler_refcaustics_img"
 IOR = 1.333
 REACH = 40.0            # metres: how far the reflected light is followed (and objects near the water considered)
@@ -784,6 +793,7 @@ def _splat(t, final, min_texel=None):
     d0, d1)}."""
     rng = np.random.default_rng(7)
     P, N, F, Bl = t["P"], t["N"], t["F"], t["B"]
+    I = t.get("I")                  # (1.79.4) per triangle of light: the number of the object it landed on
     # weights per facing (normalised squares of the positive components): see the shader (any normal is exact)
     w = np.zeros((len(N), 6))
     for k, (ax, sg) in enumerate(AXES):
@@ -932,8 +942,46 @@ def _splat(t, final, min_texel=None):
         # holes with sharp edges along the borders of every lit patch
         depth = _fill_depth(depth, valid)
         rgbd = np.concatenate([img[:, :, :3], depth[:, :, None]], 2)
-        out[slot] = (rgbd.astype(np.float32), u0, v0, texel, d0, float(dd.max()) + 0.03)
+        # (1.79.4) per texel the object the light landed on (the strongest there), and the texels around a lit
+        # patch the nearest one: the shader lights only that object. Before, any surface facing the same way within
+        # LAYER_GAP of where the light landed took it - the light of a wall or a shelf on the bottles and the labels
+        # in front of it (AI52_002: bottles glowing with no light near them)
+        ids = None
+        if I is not None:
+            sid = I[sel][idx].astype(np.float64)
+            cm0 = y * W + x
+            wls = flux[idx].sum(1) * per
+            order = np.lexsort((wls, cm0))
+            cms = cm0[order]
+            last = np.r_[cms[1:] != cms[:-1], True]
+            ids = np.zeros(H * W, np.float64); wid = np.zeros(H * W, np.float64)
+            ids[cms[last]] = sid[order][last]; wid[cms[last]] = 1.0
+            ids = _fill_ids(ids.reshape(H, W), wid.reshape(H, W) > 0)
+        out[slot] = (rgbd.astype(np.float32), u0, v0, texel, d0, float(dd.max()) + 0.03) + ((ids.astype(np.float32),) if ids is not None else ())
     return out
+
+
+def _fill_ids(ids, valid):
+    """(1.79.4) Texels without an object take the one of the nearest texel that has one (coarser and coarser)."""
+    if valid.all() or not valid.any():
+        return ids
+    levels = [(ids, valid)]
+    while min(levels[-1][0].shape) > 1:
+        a, v = levels[-1]
+        H, W = a.shape
+        Hp, Wp = H + (H & 1), W + (W & 1)
+        a = np.pad(a, ((0, Hp - H), (0, Wp - W))); v = np.pad(v, ((0, Hp - H), (0, Wp - W)))
+        a4 = a.reshape(Hp // 2, 2, Wp // 2, 2).transpose(0, 2, 1, 3).reshape(Hp // 2, Wp // 2, 4)
+        v4 = v.reshape(Hp // 2, 2, Wp // 2, 2).transpose(0, 2, 1, 3).reshape(Hp // 2, Wp // 2, 4)
+        pick = np.argmax(v4, axis=2)
+        levels.append((np.take_along_axis(a4, pick[..., None], 2)[..., 0], v4.any(2)))
+    a, v = levels[-1]
+    est = a
+    for a, v in reversed(levels[:-1]):
+        H, W = a.shape
+        up = np.repeat(np.repeat(est, 2, 0), 2, 1)[:H, :W]
+        est = np.where(v, a, up)
+    return np.where(valid, ids, est)
 
 
 def _box(img, r, axis):
@@ -1026,6 +1074,30 @@ def _img_name(lv, k):
     return f"Simpler RefCaustics {k}" if lv == "view" else f"Simpler RefCaustics {lv} {k}"
 
 
+def _save_image(name, px, path, lv, half=True):
+    """(1.79.4) An image of data (never a colour) in an EXR file, as the images of the light below."""
+    im = bpy.data.images.get(name)
+    if im is not None:
+        bpy.data.images.remove(im)
+    H, W = px.shape[:2]
+    im = bpy.data.images.new(name, W, H, alpha=True, float_buffer=True)
+    im.alpha_mode = "CHANNEL_PACKED"
+    im.colorspace_settings.is_data = True
+    im.pixels.foreach_set(np.asarray(px, np.float32).ravel())
+    im.filepath_raw = path
+    im.file_format = "OPEN_EXR"
+    if hasattr(im, "use_half_precision"):
+        im.use_half_precision = half
+    im.save()
+    im.source = "FILE"
+    im.filepath = path
+    im.colorspace_settings.is_data = True
+    im.alpha_mode = "CHANNEL_PACKED"
+    im[IMG_TAG] = lv
+    im.reload()
+    return im
+
+
 def _write_images(maps, lv="view"):
     """EXR files (half float) + their images in Blender; returns {axis: image}. Each quality its own (_STORE)."""
     stamp = int(time.time() * 1000)
@@ -1041,6 +1113,11 @@ def _write_images(maps, lv="view"):
         bpy.data.images.remove(im)              # (the images of this quality made before: maybe other slots)
     imgs = {}
     for k, (arr, *_rest) in maps.items():
+        if len(_rest) > 5:              # (1.79.4) the objects of the light: its «id» image, full floats
+            idarr = np.asarray(_rest[5], np.float32)
+            Hh, Ww = idarr.shape
+            px4 = np.zeros((Hh, Ww, 4), np.float32); px4[:, :, 0] = idarr; px4[:, :, 3] = 1.0
+            imgs[("id", k)] = _save_image(_img_name(lv, k) + " id", px4, os.path.join(folder, f"{lv}_id{k}_{stamp}.exr"), lv, half=False)
         H, W, _ = arr.shape
         name = _img_name(lv, k)
         im = bpy.data.images.get(name)
@@ -1093,6 +1170,8 @@ def _group():
     geo = Nn.new("ShaderNodeNewGeometry")
     sp = Nn.new("ShaderNodeSeparateXYZ"); L.new(geo.outputs["Position"], sp.inputs[0])
     sn = Nn.new("ShaderNodeSeparateXYZ"); L.new(geo.outputs["True Normal"], sn.inputs[0])
+    # (1.79.4) the number of the object being shaded (RC_ID; 0 for an object the light did not land on)
+    oid = Nn.new("ShaderNodeAttribute"); oid.attribute_type = "OBJECT"; oid.attribute_name = RC_ID; oid.name = "rc_id"
     total = None
     for k in range(SLOTS):
         ax, sg = AXES[k // LAYERS]
@@ -1135,7 +1214,24 @@ def _group():
         ab = Nn.new("ShaderNodeMath"); ab.operation = "ABSOLUTE"; L.new(dif.outputs[0], ab.inputs[0])
         near = Nn.new("ShaderNodeMath"); near.operation = "LESS_THAN"; near.name = f"tol{k}"; near.inputs[1].default_value = 0.05
         L.new(ab.outputs[0], near.inputs[0])
-        m2 = Nn.new("ShaderNodeMath"); m2.operation = "MULTIPLY"; L.new(m2a.outputs[0], m2.inputs[0]); L.new(near.outputs[0], m2.inputs[1])
+        m2b = Nn.new("ShaderNodeMath"); m2b.operation = "MULTIPLY"; L.new(m2a.outputs[0], m2b.inputs[0]); L.new(near.outputs[0], m2b.inputs[1])
+        # (1.79.4) only the object the light landed on: the «id» image (read texel by texel) against the object's
+        # number; idon{k} = 0 lets every object take it (the bottom of the sea, an image without objects)
+        idt = Nn.new("ShaderNodeTexImage"); idt.name = f"id{k}"; idt.extension = "EXTEND"; idt.interpolation = "Closest"
+        L.new(mp.outputs[0], idt.inputs[0])
+        ids_ = Nn.new("ShaderNodeSeparateColor"); L.new(idt.outputs["Color"], ids_.inputs[0])   # (the number is in red)
+        idd = Nn.new("ShaderNodeMath"); idd.operation = "SUBTRACT"
+        L.new(ids_.outputs[0], idd.inputs[0]); L.new(oid.outputs["Fac"], idd.inputs[1])
+        ida = Nn.new("ShaderNodeMath"); ida.operation = "ABSOLUTE"; L.new(idd.outputs[0], ida.inputs[0])
+        idm = Nn.new("ShaderNodeMath"); idm.operation = "LESS_THAN"; idm.inputs[1].default_value = 0.5
+        L.new(ida.outputs[0], idm.inputs[0])
+        idn = Nn.new("ShaderNodeMath"); idn.operation = "SUBTRACT"; idn.inputs[0].default_value = 1.0
+        L.new(idm.outputs[0], idn.inputs[1])                                   # (1 - match)
+        idg = Nn.new("ShaderNodeMath"); idg.operation = "MULTIPLY"; idg.name = f"idon{k}"; idg.inputs[1].default_value = 0.0
+        L.new(idn.outputs[0], idg.inputs[0])                                   # idon x (1 - match)
+        idk = Nn.new("ShaderNodeMath"); idk.operation = "SUBTRACT"; idk.inputs[0].default_value = 1.0
+        L.new(idg.outputs[0], idk.inputs[1])                                   # 1 - idon x (1 - match)
+        m2 = Nn.new("ShaderNodeMath"); m2.operation = "MULTIPLY"; L.new(m2b.outputs[0], m2.inputs[0]); L.new(idk.outputs[0], m2.inputs[1])
         on = Nn.new("ShaderNodeMath"); on.operation = "MULTIPLY"; on.name = f"on{k}"; on.inputs[1].default_value = 0.0
         L.new(m2.outputs[0], on.inputs[0])
         sc = Nn.new("ShaderNodeVectorMath"); sc.operation = "SCALE"
@@ -1164,11 +1260,14 @@ def _set_group(maps, imgs, whole=()):
     for k in range(SLOTS):
         on = g.nodes[f"on{k}"]; tex = g.nodes[f"img{k}"]
         g.nodes[f"sq{k}"].inputs[1].default_value = 0.0 if k in whole else 1.0
+        idim = imgs.get(("id", k))
+        g.nodes[f"id{k}"].image = idim
+        g.nodes[f"idon{k}"].inputs[1].default_value = 1.0 if (idim is not None and k in maps and k not in whole) else 0.0
         if k not in maps:
             on.inputs[1].default_value = 0.0
             tex.image = None
             continue
-        _arr, u0, v0, texel, d0, d1 = maps[k]
+        _arr, u0, v0, texel, d0, d1 = maps[k][:6]
         H, W = _arr.shape[:2]
         mp = g.nodes[f"map{k}"]
         mp.inputs[1].default_value = (1.0 / (W * texel), 1.0 / (H * texel), 0.0)
@@ -1194,6 +1293,27 @@ def _output(mat):
     return outs[0] if outs else None
 
 
+def _shows_light(bsdf):
+    """(1.79.4) Does a surface show the light that lands on it? Not one almost all transparent (Alpha: the liquid
+    in a bottle, alpha 0.03 - it glowed as if lit inside), nor a mirror (a smooth metal shows what it reflects, not a
+    patch of light on it): the emission of the light would be added there in full."""
+    def val(name, default):
+        i = bsdf.inputs.get(name)
+        if i is None or i.is_linked:
+            return None
+        try:
+            return float(i.default_value)
+        except (TypeError, ValueError):
+            return default
+    a = val("Alpha", 1.0)
+    if a is not None and a < 0.5:
+        return False
+    met, rough = val("Metallic", 0.0), val("Roughness", 0.5)
+    if met is not None and rough is not None and met >= 0.5 and rough < 0.2:
+        return False
+    return True
+
+
 def _wrap(mat):
     """The emission of the reflected light added to a receiving material (once; again after an editor rebuild)."""
     from . import materials, glass
@@ -1206,6 +1326,9 @@ def _wrap(mat):
     link = out.inputs["Surface"].links[0]
     src = link.from_node
     bsdf = next((x for x in nt.nodes if x.type == "BSDF_PRINCIPLED"), None)
+    if bsdf is not None and not _shows_light(bsdf):
+        strip(mat)                       # (1.79.4) wrapped before: away
+        return False
     tint = bsdf.inputs.get("Base Color") if bsdf is not None else (0.8, 0.8, 0.8)
     if src.type == "GROUP" and src.node_tree is not None and src.node_tree.name == GROUP:
         glass._set_tint(nt, src, tint)
@@ -1414,8 +1537,13 @@ def ensure(final=False):
         else:
             _progress(tr("Caustiche del vetro: immagini") if only_glass else tr("Luce riflessa dall'acqua: immagini"))
             # (only glass in the images: texels as fine as its caustics; with the water, the texels of the water)
+            # (1.79.4) the number of the object each triangle of light landed on (rc_id)
+            names_of = {i: owners[i].name for i in np.unique(traced["O"]).tolist()}
+            num = {i: rc_id(n) for i, n in names_of.items()}
+            traced = dict(traced)
+            traced["I"] = np.array([num[int(i)] for i in traced["O"].tolist()], np.float64)
             maps = _splat(traced, final, glasscaustics.TEXEL if only_glass and sea_bottom is None else None)
-            receivers = {owners[i].name for i in np.unique(traced["O"])}
+            receivers = set(names_of.values())
         if sea_bottom is not None:
             # the bottom's image in the last layer facing up (the reflected light rarely lands facing up)
             maps[4 * LAYERS + LAYERS - 1] = sea_bottom[0]
@@ -1427,7 +1555,7 @@ def ensure(final=False):
         _CACHE.update(key=key, receivers=receivers)
         # (only the frame of each image: its pixels are in its file)
         _STORE[lv] = dict(key=key, scene=SCENE["n"], receivers=set(receivers), whole=set(whole), area=area, rays=int(rays),
-                          maps={k: (np.zeros((m[0].shape[0], m[0].shape[1], 0), np.float32),) + tuple(m[1:]) for k, m in maps.items()},
+                          maps={k: (np.zeros((m[0].shape[0], m[0].shape[1], 0), np.float32),) + tuple(m[1:6]) for k, m in maps.items()},
                           images={k: im.name for k, im in imgs.items()})
         LAST.update(state="on", seconds=round(t3 - t0, 2), rays=int(rays), receivers=len(receivers), when=time.time())
         log("SIMPLER_REFCAUSTICS", f"{t3 - t0:.2f}s", f"(mesh+bvh {t1 - t0:.2f}s, rays {t2 - t1:.2f}s, images {t3 - t2:.2f}s)",
@@ -1439,6 +1567,8 @@ def ensure(final=False):
         ob = bpy.data.objects.get(name)
         if ob is None:
             continue
+        if ob.get(RC_ID) != rc_id(name):     # (1.79.4) its number, as in the «id» images (same name: same number)
+            ob[RC_ID] = rc_id(name)
         for sl in ob.material_slots:
             try:
                 wrapped = _wrap(sl.material) is True or wrapped

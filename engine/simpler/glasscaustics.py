@@ -509,6 +509,126 @@ def shade_mask(pieces, starts_of, d_sun, far=200.0, lamp=None):
     return out
 
 
+CHECK_GLASSES = 12        # (1.79.4) glasses checked the exact way after every tracing (those with light first)
+CHECK_POINTS = 16         # ... points of each
+CHECK_SECONDS = 1.0       # ... at most this long in all
+CHECK_SECONDS_ALL = 6.0   # ... once one is found wrong: every glass with light, at most this long
+
+
+def _span_close(spans, acc, rays):
+    """(1.79.4) The (glass, light) being traced is done: where its triangles of light end, how many rays it had."""
+    kl = spans.pop("open", None)
+    if kl is not None:
+        spans[kl][1] = len(acc[0])
+        spans[kl][2] = rays - spans[kl][2]
+
+
+def _crosscheck(pieces, owners, spans, suns):
+    # (suns: every light of the tracing - for a lamp the way goes from the point to the lamp)
+    """(1.79.4) The light of the sun on the glasses decided again, the exact way, on a few of them: from points of the
+    glass towards the sun, every object of the scene that is on the way (Blender's ray_cast of each object: no budget,
+    no shortcut), going on through glass (glass.light_filter) to something opaque or the sky. Returns the glasses to
+    take away: light here, none of their points in the sun there. Any scene: whatever shortcut of the tracing goes wrong
+    one day, its light does not reach the picture and the log says which glass and why."""
+    if not suns or not pieces:
+        return set()
+    from . import glass as _glass
+    from .core import INTERNAL_KEY
+    t0 = time.time()
+    rays_of = lambda k: sum(v[2] for kl, v in spans.items() if isinstance(kl, tuple) and kl[0] == k)   # noqa: E731
+    lit = [k for k, _d in pieces if rays_of(k) > 0]
+    dark = [k for k, _d in pieces if rays_of(k) == 0]
+    lit.sort(key=lambda k: -rays_of(k))
+    chosen = lit[:CHECK_GLASSES] + dark[:max(0, CHECK_GLASSES // 3)]
+    if not chosen:
+        return set()
+    dg = bpy.context.evaluated_depsgraph_get()
+    cand = []
+    for inst in dg.object_instances:
+        ob = inst.object
+        orig = ob.original
+        if ob.type != "MESH" or orig.hide_render or orig.get("simpler_twin") or orig.get(INTERNAL_KEY) \
+                or orig.get("simpler_trashed"):
+            continue
+        M = inst.matrix_world.copy()
+        pts = [M @ Vector(c) for c in ob.bound_box]
+        cand.append((ob, orig, M, None, Vector(map(min, *pts)), Vector(map(max, *pts))))
+    drop, said = set(), []
+    for li, em in enumerate(suns):
+        is_sun = em.data.type == "SUN"
+        up0 = (em.matrix_world.to_quaternion() @ Vector((0.0, 0.0, 1.0))).normalized()
+        L = em.matrix_world.translation.copy()
+        queue = list(chosen)
+        widened = False
+        while queue:
+            k = queue.pop(0)
+            if time.time() - t0 > (CHECK_SECONDS_ALL if widened else CHECK_SECONDS):
+                break
+            g = owners[k]
+            me = g.data
+            vs = list(me.vertices)
+            if not vs:
+                continue
+            step = max(1, len(vs) // CHECK_POINTS)
+            open_n = 0
+            n = 0
+            for v in vs[::step][:CHECK_POINTS]:
+                p0 = g.matrix_world @ v.co
+                if is_sun:
+                    up, far = up0, 200.0
+                else:
+                    up = L - p0
+                    far = up.length
+                    if far < 1e-4:
+                        continue
+                    up = up / far
+                p = p0 + up * 0.002
+                n += 1
+                blocked = False
+                for ob, orig, M, Mi, a, b in cand:
+                    if orig == g or not _slab(p, up, a, b):
+                        continue
+                    Mi = M.inverted_safe()
+                    lo = Mi @ p; ld = Mi.to_3x3() @ up
+                    kk = ld.length
+                    if kk < 1e-12:
+                        continue
+                    ld = ld / kk
+                    dist = (far - 0.002) * kk
+                    for _hop in range(SUN_LAYERS):
+                        ok, loc, _nn, idx = ob.ray_cast(lo, ld, distance=dist)
+                        if not ok:
+                            break
+                        mi = ob.data.polygons[idx].material_index if 0 <= idx < len(ob.data.polygons) else 0
+                        mat = orig.material_slots[mi].material if mi < len(orig.material_slots) else None
+                        if _glass.light_filter(mat) is None:
+                            blocked = True
+                            break
+                        dist -= (loc - lo).length + 1e-4
+                        lo = loc + ld * 1e-4
+                        if dist <= 0:
+                            break
+                    if blocked:
+                        break
+                if not blocked:
+                    open_n += 1
+            if not n:
+                continue
+            has = spans.get((k, li), [0, 0, 0])[2] > 0
+            if has and open_n == 0:
+                drop.add((k, li))
+                said.append(f"{g.name} ({em.name}): light from the tracing, in the shade checked point by point - taken away")
+                if not widened:
+                    # the tracing is wrong here: every other glass with light is checked too
+                    widened = True
+                    queue += [x for x in lit if x not in chosen]
+            elif not has and open_n >= max(2, n // 3):
+                said.append(f"{g.name} ({em.name}): no light from the tracing, {open_n} of {n} points in the sun")
+    log("SIMPLER_GLASSCHECK", f"glasses checked in {time.time() - t0:.2f}s, {len(drop)} taken away"
+        + (": " + "; ".join(said[:12]) + (f" (+{len(said) - 12})" if len(said) > 12 else "") if said else ": the tracing agrees"))
+    return drop
+
+
 def trace(glasses, lights, final=False, progress=None):
     """Returns (dict of arrays as refcaustics._trace, rays, owners, offsets) or None."""
     from . import refcaustics as rc
@@ -559,6 +679,7 @@ def trace(glasses, lights, final=False, progress=None):
     pieces = [kv for kv in glass.items() if not isinstance(kv[0], tuple)]
     lo_n, all_n = {"final": (RAYS_MIN_FINAL, RAYS_FINAL), "express": (RAYS_MIN_EXPRESS, RAYS_EXPRESS)}.get(lv, (RAYS_MIN_VIEW, RAYS_VIEW))
     budget = max(lo_n, all_n // max(1, len(pieces)))
+    spans = {}            # (1.79.4) per (glass, light): [first, end] of its triangles of light in acc, its rays
     for gi, (k, _d) in enumerate(pieces):
         ob = owners[k]
         bands, tint, rough = _optics(ob)
@@ -567,7 +688,10 @@ def trace(glasses, lights, final=False, progress=None):
         cen = sum(pts, Vector()) / 8.0
         size = max((Vector(map(max, *pts)) - Vector(map(min, *pts))))
         reach = max(REACH_MIN, REACH_K * size)
-        for em in lights:
+        for li, em in enumerate(lights):
+            _span_close(spans, acc, rays)
+            spans[(k, li)] = [len(acc[0]), len(acc[0]), rays]
+            spans["open"] = (k, li)
             sun = em.data.type == "SUN"
             col = np.array(em.data.color[:3], np.float64) * float(em.data.energy) * (1.0 if is_metal else np.array(tint))
             mcol = np.array(tint, np.float64)
@@ -715,6 +839,19 @@ def trace(glasses, lights, final=False, progress=None):
                     powr = (cell * irr_t)[:, None] * (np.array(em.data.color[:3], np.float64) * float(em.data.energy))[None, :]
                     _accumulate(acc, plane, tri, (rok, rhit, rhn, rhd, rhidx, rwt, np.zeros(nvt, np.int32)), powr, blur_k,
                                 spacing, offsets, reach)
+    # (1.79.4) the decision checked again on a few glasses, the exact way (every object of the scene, through glass
+    # only): a glass that has light here but none there throws none; the other way round it is written in the log
+    _span_close(spans, acc, rays)
+    try:
+        drop = _crosscheck(pieces, owners, spans, list(lights))
+    except Exception as exc:  # noqa: BLE001
+        log("SIMPLER_GLASSCHECK", f"failed: {exc}")
+        drop = set()
+    if drop:
+        cut = set()
+        for kl in drop:
+            cut.update(range(spans[kl][0], spans[kl][1]))
+        acc = tuple([part[i] for i in range(len(part)) if i not in cut] for part in acc)
     P, N, F, B, O = acc
     if not P:
         return None

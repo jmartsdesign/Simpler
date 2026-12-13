@@ -454,6 +454,24 @@ EN = {
     'Video': 'Video',
     'Video: filtro': 'Video: filter',
     'Viste salvate': 'Saved views',
+    # (1.79.4) texts that showed in Italian with Simpler in English
+    'copia': 'copy',
+    "'base' deve essere [x, y] o [x, y, z] in centimetri": "'base' must be [x, y] or [x, y, z] in centimetres",
+    "'size' deve essere [x, y, z] in centimetri": "'size' must be [x, y, z] in centimetres",
+    'Anteprima non riuscita': 'Preview failed',
+    'I materiali di Simpler non si eliminano (si possono ripristinare)': "Simpler's materials are not deleted (they can be restored)",
+    'Immagine non trovata': 'Image not found',
+    "L'oggetto non ha una forma da posare": 'The object has no shape to place',
+    'Materiale avanzato: convertilo prima in materiale Simpler': 'Advanced material: convert it to a Simpler material first',
+    'Misure non valide': 'Invalid sizes',
+    'Path tracing': 'Path tracing',
+    'Scala non valida': 'Invalid scale',
+    'Servono x e y in centimetri': 'x and y in centimetres are needed',
+    'Stoffa al vento: simulazione': 'Cloth in the wind: simulation',
+    'Texture non ancora scaricata': 'Texture not downloaded yet',
+    'esportazione di geometrie, materiali e texture': 'exporting geometry, materials and textures',
+    'modelli': 'models',
+    'punti': 'points',
 }
 
 

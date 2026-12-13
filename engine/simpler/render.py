@@ -1101,6 +1101,11 @@ def fit_camera_to_render(width, height):
     cam.data.sensor_fit = "HORIZONTAL"
     cam.data.sensor_width = 36.0
     cam.data.lens = 18.0 / math.tan(rect_h / 2)
+    # (1.79.4) the same depth of field as in the view: the image is a part of the view (the frame guide), not another
+    # lens. Blender opens the aperture with the focal length (its diameter is lens / f-stop): with the longer lens
+    # that frames the guide (a tall image in a wide view: 35 -> 100 mm and more) the same f-stop blurred three times
+    # as much as the view. The f-stop goes up with the lens, the aperture stays the one of the view.
+    cam.data.dof.aperture_fstop = max(0.5, float(cam_get("fstop"))) * cam.data.lens / max(1e-6, float(lens))
 
 
 def camera_command(data):

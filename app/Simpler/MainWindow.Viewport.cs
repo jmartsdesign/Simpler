@@ -989,6 +989,8 @@ namespace Simpler
                 {
                     // (1.75.9) nothing among them is drawn in the view: nothing to add, the view stays as it is
                     AppLog.Write($"3D view: {ids.Count} new objects with nothing to draw: view kept");
+                    // (the view is told, so the news of the scene that follows does not ask for the whole view again for them)
+                    SendToWeb(new { type = "noDraw", ids = ids.ToArray() });
                     return true;
                 }
                 if (state != "done")

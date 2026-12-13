@@ -3638,6 +3638,8 @@ function ensureDecal(id, rev, node) {
 // Structure changes that need no new geometry (deleted objects, new lights and groups, new parents) are
 // applied here in place: re-exporting a very big model would take minutes. Returns false if a full reload is needed.
 let needReason = '';
+const NO_SHAPE_KINDS = new Set(['point', 'spot', 'area', 'sun', 'light', 'group', 'camera', 'decal', 'probe', 'light_probe', 'lightprobe', 'armature', 'empty', 'speaker']);
+const NODRAW = new Set();
 // (1.79.4) the pieces of library models just closed, drawn until the model is drawn from its prototype again
 const CLOSING = new Map();       // id of the model -> { node, t }
 const CLOSING_MAX = 300000;      // ms: at most this long
@@ -3691,7 +3693,9 @@ function applyStructure(list, removed, closed) {
       if (node) graveyard.delete(o.id);
       else if (o.pm && o.pr) { scatterPlaceholder(o.id, o.pm, p, o.pg, o.pk); continue; }
       else {
-        if (!['point', 'spot', 'area', 'sun', 'light', 'group', 'camera', 'decal'].includes(o.kind)) { needReason = 'new ' + o.kind + ' ' + o.id; return false; }   // geometry we do not have
+        // (what has nothing to draw in the view gets a node of its own as a group: the kinds without a shape and what
+        // the engine said it has nothing to draw, noDraw - before, the whole view was exported again for them)
+        if (!NO_SHAPE_KINDS.has(o.kind) && !NODRAW.has(o.id)) { needReason = 'new ' + o.kind + ' ' + o.id; return false; }   // geometry we do not have
         node = new THREE.Object3D();
         node.name = o.id;
         node.userData.simpler_id = o.id;
@@ -7063,6 +7067,7 @@ function onMessage(msg) {
     case 'pickFocus': startFocusPick(); break;
     case 'dropToFloor': dropToFloor(); break;
     case 'eyedropper': eyedropping = true; renderer.domElement.style.cursor = 'crosshair'; break;
+    case 'noDraw': for (const id of msg.ids || []) NODRAW.add(id); if (NODRAW.size > 20000) NODRAW.clear(); break;
     case 'structure': if (!applyStructure(msg.objects, msg.removed, msg.closed)) post({ type: 'needReload', reason: needReason }); break;
     case 'clone': if (!applyClones(msg.copies)) post({ type: 'needReload', reason: needReason }); break;
     case 'materials': if (!applyMaterials(msg.items)) post({ type: 'needReload', reason: needReason }); break;
@@ -10478,7 +10483,7 @@ if (params.get('test')) window.__dbg = {
   busyWarn, get ptWarm() { return [_wasPtOn, _ptWarm, locked, boxMode]; },
   state: () => ({ lastCurrent, needEpochAbove, interacting, lastVersion, realistic, polling, down, selection, primary }),
   setSmartView, get smart() { return { on: _smartOn, pending: _smartPending.size, swapped: _smartSwapped.size }; },
-  onMessage, applySync, updateLight, HELPERPREP, helpersReady, shadowLightsOn, invalidate,
+  onMessage, applySync, updateLight, NODRAW, HELPERPREP, helpersReady, shadowLightsOn, invalidate,
   refitShadows, amb, ambApply, setAmbience, root, scatter, scatterAdopt, surfaceHits, paintSurfaces, areaSurfaces, paint, OCEAN, oceanSet, fxApply, setFx, FX, lightSig, shaderPrep, WET, wetDryApply, get shaderRev() { return [_shaderRev, _shaderRevSeen]; }, dropToFloor, mantleSync, distLamps, FLAKES, setPivotMode, updateHud, drawSector, applySelection, scatter, scatterUpdate, sceneHits, paint, paintStroke: (h, e) => paintStroke(h, e), surfaceUnder: (x, y) => surfaceUnder(x, y), areaTool, areaGenerate: () => areaGenerate(),
 };
 if (params.get('glb')) loadScene(params.get('glb')).then(() => { frameSelection([]); window.simplerLoaded = true; });

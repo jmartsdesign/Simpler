@@ -92,7 +92,13 @@ namespace Simpler
         public Func<string, double?>? Parse { get; set; }
         /// <summary>Optional: the slider moves in steps of this size (e.g. 5 minutes, 1 degree), within min-max.</summary>
         public double Step { get; set; }
-        string Show(double v) => Display != null ? Display(v) : v.ToString(_format, System.Globalization.CultureInfo.CurrentCulture);
+        string Show(double v) => Display != null ? Display(v) : NumText.Format(v, _format);
+        // (1.88.182) the text in the box, whole: smaller letters when it is longer than the box (62 px less padding and edge)
+        void SetBox(string t)
+        {
+            _box.Text = t;
+            _box.FontSize = NumText.FitSize(t, 62 - _box.Padding.Left - _box.Padding.Right - 2);
+        }
         /// <summary>A small coloured icon before the label (the label column grows to make room).</summary>
         public ValueSlider WithIcon(Geometry icon, Color color)
         {
@@ -136,7 +142,7 @@ namespace Simpler
         bool _boxTyped;          // (something typed, erased or pasted in the box since the value was last taken or written)
 
         /// <summary>Re-writes the box after Display was set.</summary>
-        public void Refresh() { _box.Text = Show(_value); _boxTyped = false; }
+        public void Refresh() { SetBox(Show(_value)); _boxTyped = false; }
 
         /// <param name="log">logarithmic scale (powers, sizes spanning several orders of magnitude)</param>
         /// <param name="format">numeric format for the box, e.g. "0", "0.0"</param>
@@ -275,7 +281,7 @@ namespace Simpler
         {
             _value = v;
             if (!notify && !_dragging) _sent = v;       // (a value given by the panel: nothing to send)
-            _box.Text = Show(v);
+            SetBox(Show(v));
             _boxTyped = false;
             Layout();
             if (notify) Changing?.Invoke(v);
@@ -295,20 +301,21 @@ namespace Simpler
             if (Parse != null)
             {
                 var pv = Parse(_box.Text);
-                if (pv == null) { _box.Text = Show(_value); return; }
+                if (pv == null) { SetBox(Show(_value)); return; }
                 var c = Math.Clamp(pv.Value, _min, _max);
-                _box.Text = Show(c);
+                SetBox(Show(c));
                 if (Math.Abs(c - _value) < 1e-12) return;
                 _value = c; Layout(); Changing?.Invoke(c); _sent = c; Committed?.Invoke(c);
                 return;
             }
-            if (!Num.TryParse(_box.Text, out var v)) { _box.Text = _value.ToString(_format); return; }
+            if (!Num.TryParse(_box.Text, out var v)) { SetBox(Show(_value)); return; }
             // the box may go beyond the slider ends: above the maximum always, below the minimum on logarithmic
             // sliders (down to a thousandth of it) and never below zero on the others
             v = _log ? Math.Max(_min / 1000, v) : Math.Max(_min, v);
-            _box.Text = v.ToString(_format, System.Globalization.CultureInfo.CurrentCulture);
+            var typed = NumText.Format(v, _format);
             if (_format.StartsWith("0") && !_format.Contains('.') && Math.Abs(v) < 1 && v != 0)
-                _box.Text = v.ToString("0.####", System.Globalization.CultureInfo.CurrentCulture);
+                typed = NumText.Format(v, "0.####");
+            SetBox(typed);
             if (Math.Abs(v - _value) < 1e-12) return;
             _value = v;
             Layout();

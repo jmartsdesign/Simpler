@@ -184,6 +184,86 @@ function _revWho(kind, obj) {
 // (1.75.9) lines and sprites (light helpers, labels): built-in shaders made in a moment inside the frame - they never
 // stop the view with «Aggiornamento dei materiali» (touching a light did, 3 s in a big scene)
 function cheapMat(x) { return !!(x && (x.isLineBasicMaterial || x.isLineDashedMaterial || x.isSpriteMaterial || x.userData.smartCheap)); }
+// (1.88.182) «cheap» was wrong on the card of the users: three.js makes their shaders in the frame where they are first
+// drawn, and with the browser busy compiling others (a big scene, Windows) a line waits its turn - app.log, 13/12:
+// «slow frame: 5104 ms, 3 new shaders … LineSegments in Group [LineBasicMaterial, fog]; Mesh in Group [MeshBasicMaterial,
+// fog]» at the first turn of the gizmo (the white sector), «slow frame: 1644 ms … +useFog … Line in Group» for the lines
+// of the paths. They still never ask for the preparation of the whole view: each one new is prepared on its own (a few
+// objects, nothing else looked at) and drawn when its shader is ready (helpersReady).
+function cheapNew(m) {
+  if (!m) return false;
+  try {
+    for (const x of (Array.isArray(m) ? m : [m])) if (x && x.isMaterial && cheapMat(x) && !renderer.properties.get(x).currentProgram) return true;
+  } catch { return false; }
+  return false;
+}
+const HELPERPREP = { pend: new Set(), wait: null, t0: 0, n: 0 };
+// an object of the same kind with a point in its geometry: one whose geometry is still empty (the sector of the gizmo,
+// the line being drawn, the pins) gets its points when it is first used - and its shader is another one (+hasPositionAttribute)
+// (the same kind of three.js object: a Box3Helper is a LineSegments; copies and skinned meshes are not cheap helpers)
+function standIn(o, geo) {
+  if (o.isSprite) { const h = new THREE.Sprite(o.material); h.userData.standIn = true; return h; }
+  const C = o.isLineSegments ? THREE.LineSegments : o.isLineLoop ? THREE.LineLoop : o.isLine ? THREE.Line : o.isPoints ? THREE.Points
+    : o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh ? THREE.Mesh : null;
+  if (!C) return null;
+  const h = new C(geo || o.geometry, o.material);
+  h.userData.standIn = true;
+  return h;
+}
+function posStandIn(o) {
+  if (!o.geometry) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3));
+  for (const [k, a] of Object.entries(o.geometry.attributes)) if (k !== 'position') g.setAttribute(k, a);
+  for (const k of Object.keys(o.geometry.morphAttributes || {})) g.morphAttributes[k] = o.geometry.morphAttributes[k];
+  return standIn(o, g);
+}
+function helpersReady() {
+  if (HELPERPREP.pend.size) {
+    const g = new THREE.Group(), mats = [];
+    for (const o of HELPERPREP.pend) {
+      if (!o.parent || !o.material) continue;
+      const h = o.isSprite || (o.geometry && o.geometry.attributes.position) ? standIn(o) : posStandIn(o);
+      if (!h) continue;
+      h.parent = g; g.children.push(h);           // (not add(): see shadowWarmScene)
+      for (const m of (Array.isArray(o.material) ? o.material : [o.material])) if (m) mats.push(m);
+    }
+    HELPERPREP.pend.clear();
+    if (g.children.length) {
+      const n0 = renderer.info.programs ? renderer.info.programs.length : 0;
+      _inCompile = true;
+      try { renderer.compile(g, camera, scene); } catch (err) { viewLog('shaders of the lines: ' + err); } finally { _inCompile = false; }
+      const made = (renderer.info.programs ? renderer.info.programs.length : 0) - n0;
+      if (made > 0) { HELPERPREP.wait = mats; HELPERPREP.t0 = performance.now(); HELPERPREP.n = made; }
+    }
+  }
+  if (HELPERPREP.wait) {
+    let ok = true;
+    for (const m of HELPERPREP.wait) {
+      let pr = null;
+      try { pr = renderer.properties.get(m).currentProgram; } catch { }
+      if (pr && typeof pr.isReady === 'function' && !pr.isReady()) { ok = false; break; }
+    }
+    const ms = performance.now() - HELPERPREP.t0;
+    if (!ok && ms < 20000) return false;          // (the page stays alive; drawn at the next frame it is ready)
+    if (ms > 300) viewLog(`shaders of the lines ready in ${Math.round(ms)} ms (${HELPERPREP.n} new)`);
+    HELPERPREP.wait = null;
+  }
+  return true;
+}
+// the stand-ins with a point (posStandIn) for everything of the scene drawn with an empty geometry, see prepareShaders
+function positionlessScene() {
+  const sc = new THREE.Scene(), seen = new Set();
+  scene.traverse((o) => {
+    if (!(o.isMesh || o.isLine || o.isPoints) || !o.geometry || o.geometry.attributes.position || !o.material) return;
+    const k = (o.isLineSegments ? 'S' : o.isLine ? 'L' : o.isPoints ? 'P' : 'M') + '|' + (Array.isArray(o.material) ? o.material.map((m) => m.uuid).join('.') : o.material.uuid);
+    if (seen.has(k)) return;
+    seen.add(k);
+    const h = posStandIn(o);
+    if (h) { h.parent = sc; sc.children.push(h); }  // (not add(): see shadowWarmScene)
+  });
+  return sc.children.length ? sc : null;
+}
 function needsProgram(m) {
   if (!m) return false;
   const ms = Array.isArray(m) ? m : [m];
@@ -206,7 +286,11 @@ function needsProgram(m) {
     for (const o of objs) {
       if (!o || !o.isObject3D) continue;
       let need = false;
-      o.traverse((c) => { if (!need && (c.isMesh || c.isPoints || c.isLine) && needsProgram(c.material)) need = true; });
+      o.traverse((c) => {
+        if (!(c.isMesh || c.isPoints || c.isLine || c.isSprite)) return;
+        if (!need && needsProgram(c.material)) need = true;
+        else if (cheapNew(c.material)) HELPERPREP.pend.add(c);    // (1.88.182: a line, a sprite: prepared on its own, see helpersReady)
+      });
       if (need) { _shaderRev++; _shaderNew = true; _revWho('add', o); break; }
     }
     return r;
@@ -10015,6 +10099,13 @@ function prepareShaders(why) {
       p = p0.then(() => p3);
     }
   } catch (err) { viewLog('shaders for the shadows: ' + err); }
+  // (1.88.182) what is drawn with an empty geometry yet (the white sector of the gizmo, the line being drawn, the
+  // pins…): its shader with the points it gets when it is used - made in the frame of the first use before, 5 s on 13/12
+  try {
+    const pl = positionlessScene();
+    if (pl) { const p4 = renderer.compileAsync(pl, camera, scene); const p0 = p; p = p0.then(() => p4); }
+  } catch (err) { viewLog('shaders of the empty lines: ' + err); }
+  HELPERPREP.pend.clear();               // (prepared with the whole view)
   _inCompile = false;
   p.catch((err) => viewLog('shaders: ' + err)).then(() => {
     shaderPrep.busy = false;
@@ -10039,6 +10130,18 @@ function prepareShaders(why) {
 // (_lightSig: declared above setShadowLevel)
 const _lightPend = { sig: '', t: 0 };
 function lightKey(o) { return o.type + (o.castShadow ? 's' : '') + (o.map ? 'm' : ''); }
+// (1.88.182) the lights whose shadow is drawn: on, seen, with light. Before, all those that can cast one - the spare lights
+// kept dark and the hidden ones too: «shadows updated (4 lights)» in a scene with none of its own
+function shadowLightsOn() {
+  let n = 0;
+  for (const l of lightList()) {
+    if (!l || !l.castShadow || !(l.intensity > 0)) continue;
+    let seen = true;
+    for (let x = l; x; x = x.parent) if (!x.visible) { seen = false; break; }
+    if (seen && l.parent) n++;
+  }
+  return n;
+}
 function lightList() {
   // (each light once: the stand-in sun is also a child of «fallback» and was counted twice - the spare lights were one short)
   return [...new Set([key, fill.light, fallbackHemi, ...fallback.children, ...[...lights.values()].map((L) => L.light), ...distLamps.pool.point,
@@ -10315,6 +10418,7 @@ function tick() {
           return;
         }
       }
+      if (!helpersReady()) { invalidate(120); return; }     // (1.88.182: a new line, its shader not ready yet)
       foliageShadows();
       const _p0 = renderer.info.programs ? renderer.info.programs.length : 0, _r0 = performance.now();
       const _before = renderer.info.programs ? renderer.info.programs.slice() : [];
@@ -10344,7 +10448,7 @@ function tick() {
                 // where the time went, and what the frame had to do
                 + ` · drawing ${Math.round(_r1 - _r0)} ms, effects ${Math.round(_r2 - _r1)} ms, outline ${Math.round(performance.now() - _r2)} ms`
                 + `, ${(renderer.info.render.triangles / 1e6).toFixed(1)} M triangles, ${renderer.domElement.width}x${renderer.domElement.height} px`
-                + `, shadows ${_shUp ? 'updated (' + lightList().filter((l) => l.castShadow).length + ' lights)' : 'not updated'}`
+                + `, shadows ${_shUp ? 'updated (' + shadowLightsOn() + ' lights)' : 'not updated'}`
                 + `, ${renderer.info.memory.textures} textures, ${renderer.info.memory.geometries} geometries`
                 + ` · new in this frame: ${renderer.info.memory.geometries - _g0} geometries, ${renderer.info.memory.textures - _t0} textures`
                 + ` · sent to the card ${Math.round(_gpuUp.ms)} ms (${_gpuUp.tex} texture uploads, ${_gpuUp.buf} buffers ${_gpuUp.mb.toFixed(0)} MB, ${_gpuUp.mip} mipmaps)`
@@ -10374,7 +10478,7 @@ if (params.get('test')) window.__dbg = {
   busyWarn, get ptWarm() { return [_wasPtOn, _ptWarm, locked, boxMode]; },
   state: () => ({ lastCurrent, needEpochAbove, interacting, lastVersion, realistic, polling, down, selection, primary }),
   setSmartView, get smart() { return { on: _smartOn, pending: _smartPending.size, swapped: _smartSwapped.size }; },
-  onMessage, applySync, updateLight,
+  onMessage, applySync, updateLight, HELPERPREP, helpersReady, shadowLightsOn, invalidate,
   refitShadows, amb, ambApply, setAmbience, root, scatter, scatterAdopt, surfaceHits, paintSurfaces, areaSurfaces, paint, OCEAN, oceanSet, fxApply, setFx, FX, lightSig, shaderPrep, WET, wetDryApply, get shaderRev() { return [_shaderRev, _shaderRevSeen]; }, dropToFloor, mantleSync, distLamps, FLAKES, setPivotMode, updateHud, drawSector, applySelection, scatter, scatterUpdate, sceneHits, paint, paintStroke: (h, e) => paintStroke(h, e), surfaceUnder: (x, y) => surfaceUnder(x, y), areaTool, areaGenerate: () => areaGenerate(),
 };
 if (params.get('glb')) loadScene(params.get('glb')).then(() => { frameSelection([]); window.simplerLoaded = true; });

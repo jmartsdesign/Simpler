@@ -575,6 +575,7 @@ namespace Simpler
                     break;
                 case "error":
                     _firstLoad.TrySetResult(false);
+                    AppLog.Write("view: error: " + ((string?)msg["message"] ?? ""));   // (1.79.4: it was in the status bar only)
                     Status((string?)msg["message"] ?? L.T("Errore del visualizzatore"), true);
                     break;
                 case "userInput":
@@ -817,7 +818,12 @@ namespace Simpler
             string why;
             List<string> matChanged = new();
             List<string> newGeometry = new();
-            if (frameId != null) why = "frame requested (import/open/start)";
+            // (1.79.4) a model imported (a frame asked on it) into a view that already has the scene: only the model is
+            // exported and added, then framed - before, the whole view was prepared again (a model into a scene of
+            // 40 M triangles: 53 s, and the scene gone meanwhile). The whole view only for an empty view or a frame
+            // asked without an object
+            bool framePart = !string.IsNullOrEmpty(frameId) && !_forceReload && _structure.Count > 0 && !_reloading;
+            if (frameId != null && !framePart) why = "frame requested (import/open/start)";
             else if (_forceReload) why = "forced (" + _forceReason + ")";
             else if (_structure.Count == 0) why = "view empty";
             else if (!CanUpdateWithPart(_structure, structure, _viewerIds, out matChanged, out var r, out newGeometry)) why = r;
@@ -880,6 +886,7 @@ namespace Simpler
                     foreach (var x in structure) _viewerIds.Add(x.Id);
                     if (matItems != null) SendToWeb(new { type = "materials", items = matItems });
                     SendToWeb(new { type = "sync", objects = SyncItems(objects) });
+                    if (framePart) SendToWeb(new { type = "frame", ids = new[] { frameId } });   // (after the part: the view takes the messages in order)
                     return;
                 }
             }

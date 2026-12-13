@@ -1510,7 +1510,7 @@ const params = new URLSearchParams(location.search);
 const LANG = (params.get('lang') || 'it').startsWith('en') ? 'en' : 'it';
 const EN = {
   'Caricamento della vista 3D…': 'Loading the 3D view…', 'Preparazione dei modelli per la vista…': 'Preparing the models for the view…', 'Preparazione della vista 3D…': 'Preparing the 3D view…',
-  'materiali e texture': 'materials and textures', '{0} di {1} MB': '{0} of {1} MB', '{0} di {1}': '{0} of {1}', 'Anteprima non caricata: ': 'Preview not loaded: ',
+  'materiali e texture': 'materials and textures', '{0} di {1} MB': '{0} of {1} MB', '{0} di {1}': '{0} of {1}', 'Anteprima non caricata: ': 'Preview not loaded: ', 'di nuovo': 'again',
   'No': 'Off', 'Media': 'Medium', 'Alta': 'High', 'Ultra': 'Ultra', 'Ombre': 'Shadows',
   'Mondo': 'World', 'Locale': 'Local', 'Centro': 'Center', 'Base': 'Base', 'Origine': 'Origin', 'Snap': 'Snap', 'Appoggia': 'Drop',
   'Assi del mondo (Q per cambiare)': 'World axes (Q to switch)', "Assi dell'oggetto (Q per cambiare)": 'Object axes (Q to switch)',
@@ -2013,7 +2013,7 @@ function noFog() {
   if (scene.fog && scene.fog.isFogExp2) scene.fog.density = 0; else scene.fog = new THREE.FogExp2(0x000000, 0);
   FOG_SHAPE[0] = 1e7; FOG_SHAPE[1] = 0; FOG_SHAPE[2] = 0; FOG_SHAPE[3] = 0;
 }
-// (1.79.4, from DEV 1.88.104) Automatic exposure of the real-time view (Luca: «in realtime a volte è troppo sovraesposta»). The exposure
+// (1.79.4, from DEV 1.88.104) Automatic exposure of the real-time view. The exposure
 // of the engine (AE.base) is measured for the path tracing: the light drawn in real time is another, and the view was
 // often far too bright. The view measures its own frame - a grid of 12×8 points read right after the scene is drawn,
 // their mean in log (the sky and the lamps do not take over) - and corrects towards a middle grey, a step at a time
@@ -2725,22 +2725,35 @@ function clearScene() {
   byId.clear();
 }
 
+const LOAD_TRIES = [0, 1500, 4000];      // (1.79.4) the reads of the scene: the pause before each (ms)
 async function loadScene(url, big) {
   const t0 = performance.now();
   protoFails.clear();                 // (a new preparation of the view: the models that failed are tried again)
   let gltf;
   // very big scenes: free the old one first, two copies in memory can crash the view
   if (big) { clearScene(); selectionHelpers.forEach((h) => scene.remove(h)); selectionHelpers = []; attachGizmos(null); }
-  try {
-    gltf = await loader.loadAsync(url, (ev) => {
-      if (ev.lengthComputable && ev.total > 0) setBusy(tr('Caricamento della vista 3D…'), ev.loaded / ev.total, tr('{0} di {1} MB', (ev.loaded / 1048576).toFixed(1), (ev.total / 1048576).toFixed(1)));
-    });
-    setBusy(tr('Preparazione della vista 3D…'), null, tr('materiali e texture'));
-    await new Promise((res) => setTimeout(res, 0));
-  } catch (err) {
-    setBusy('');
-    post({ type: 'error', message: tr('Anteprima non caricata: ') + err });
-    return;
+  // (1.79.4) a failed read is tried again (LOAD_TRIES, after a pause): a scene of 703 MB once ended in «Failed to
+  // fetch» - with a big scene the old one was already freed, the view stayed empty until «Ridisegna la vista», which
+  // read the same file at once. Every failure is written in the log
+  for (let attempt = 1; ; attempt++) {
+    try {
+      gltf = await loader.loadAsync(url, (ev) => {
+        if (ev.lengthComputable && ev.total > 0) setBusy(tr('Caricamento della vista 3D…'), ev.loaded / ev.total, tr('{0} di {1} MB', (ev.loaded / 1048576).toFixed(1), (ev.total / 1048576).toFixed(1)));
+      });
+      if (attempt > 1) post({ type: 'log', text: 'scene read at attempt ' + attempt });
+      setBusy(tr('Preparazione della vista 3D…'), null, tr('materiali e texture'));
+      await new Promise((res) => setTimeout(res, 0));
+      break;
+    } catch (err) {
+      post({ type: 'log', text: 'scene not read (attempt ' + attempt + ' of ' + LOAD_TRIES.length + '): ' + err });
+      if (attempt >= LOAD_TRIES.length) {
+        setBusy('');
+        post({ type: 'error', message: tr('Anteprima non caricata: ') + err });
+        return;
+      }
+      setBusy(tr('Caricamento della vista 3D…'), null, tr('di nuovo'));
+      await new Promise((res) => setTimeout(res, LOAD_TRIES[attempt]));
+    }
   }
   for (const id of [...lights.keys()]) removeLight(id);
   scene.remove(root);
@@ -3541,16 +3554,43 @@ function ensureDecal(id, rev, node) {
 // Structure changes that need no new geometry (deleted objects, new lights and groups, new parents) are
 // applied here in place: re-exporting a very big model would take minutes. Returns false if a full reload is needed.
 let needReason = '';
+// (1.79.4) the pieces of library models just closed, drawn until the model is drawn from its prototype again
+const CLOSING = new Map();       // id of the model -> { node, t }
+const CLOSING_MAX = 300000;      // ms: at most this long
+function closingSweep() {
+  for (const [id, c] of [...CLOSING]) {
+    const ph = byId.get(id);
+    const P = ph && ph.userData.paintPiece ? protoOf(ph) : null;
+    // (the placeholder there and its prototype ready or failed; or no placeholder any more - deleted, a new scene)
+    const done = !ph || !ph.userData.paintPiece || (P && P.state !== 'loading') || performance.now() - c.t > CLOSING_MAX;
+    if (!done) continue;
+    if (c.node.parent) c.node.parent.remove(c.node);
+    CLOSING.delete(id);
+    if (P && P.state === 'ready') scatter.dirty = true;
+    invalidate(300);
+  }
+  if (CLOSING.size) setTimeout(closingSweep, 500);
+}
 function applyStructure(list, removed, closed) {
   const want = new Map((list || []).map((o) => [o.id, o]));
   // library models closed again: their pieces leave the view; the sync that follows puts the placeholder back (drawn
-  // from the prototype)
+  // from the prototype). (1.79.4) The pieces stay drawn - not pickable, not in the scene of the view any more -
+  // until the placeholder is drawn: its prototype, changed by what was done in the open model, takes the engine up to
+  // a minute for a big model, and for all that time the model was gone from the view (a table of 37 M triangles: the
+  // scene seemed empty after a click). closingSweep takes them away
   for (const id of closed || []) {
     const node = byId.get(id);
     if (!node) continue;
-    node.traverse((c) => { const cid = c.userData && c.userData.simpler_id; if (cid) { byId.delete(cid); removeLight(cid); } });
-    if (node.parent) node.parent.remove(node);
+    node.traverse((c) => {
+      const cid = c.userData && c.userData.simpler_id; if (cid) { byId.delete(cid); removeLight(cid); }
+      if (c.isMesh) c.raycast = () => {};
+    });
+    node.userData.simpler_id = undefined;
+    const old = CLOSING.get(id);
+    if (old && old.node !== node && old.node.parent) old.node.parent.remove(old.node);
+    CLOSING.set(id, { node, t: performance.now() });
   }
+  if (CLOSING.size) setTimeout(closingSweep, 300);
   // objects merged in the export (instances) have no node of their own: removing one needs a new export
   for (const id of removed || []) if (!byId.has(id) && !graveyard.has(id)) { needReason = 'removed object without node ' + id; return false; }
   const parentNode = (o) => (o.parent ? byId.get(o.parent) : root);

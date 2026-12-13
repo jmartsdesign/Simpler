@@ -10,8 +10,9 @@ namespace Simpler
     /// material): a part could not be picked, outlined alone or moved. Selecting a part (in the tree, or in the view
     /// with a second click on a model already selected) "opens" the model: the engine takes the library mark off it
     /// (scene_ops.open_model) and the view gets its parts one by one; they are outlined in light blue and behave like
-    /// any piece (move, material, delete). When the selection leaves the model it is closed again and drawn from its
-    /// prototype (a new one if something changed). One model open at a time.
+    /// any piece (move, material, delete). (1.79.4) It stays open for the session - drawn by its parts - however
+    /// the selection moves, others with it; opening the project draws them from their prototypes again
+    /// (server.py: scene_ops.close_models).
     /// </summary>
     public partial class MainWindow
     {
@@ -31,7 +32,10 @@ namespace Simpler
             return root.Id;
         }
 
-        /// <summary>After every change of selection: opens the model whose part is selected, closes the one left.</summary>
+        /// <summary>After every change of selection: opens the model whose part is selected. (1.79.4) A model opened
+        /// stays open - the selection leaving it does not close it, opening another does not close it: closing meant
+        /// a new prototype (34 s for a model of 37 M triangles, changed) and opening it again its parts exported again
+        /// (35 s), at every click. The model as a whole is chosen with its root, as before.</summary>
         async Task SyncOpenModel()
         {
             if (_api == null) return;
@@ -44,13 +48,11 @@ namespace Simpler
                     _openAgain = false;
                     var roots = _selection.Select(OpenTargetRoot).Distinct().ToList();
                     var want = roots.Count == 1 ? roots[0] : "";
-                    var now = _scene.ById.Values.FirstOrDefault(o => o.OpenModel)?.Id ?? "";
-                    if (want == now) continue;
+                    if (want == "" || (_scene.ById.TryGetValue(want, out var wo) && wo.OpenModel)) continue;
                     bool changed = false;
                     await Run(async api =>
                     {
-                        var r = want != "" ? await api.Post("model/open", new { id = want })
-                                           : await api.Post("model/close", new { });
+                        var r = await api.Post("model/open", new { id = want, others = "keep" });
                         changed = (bool?)r["changed"] ?? false;
                     });
                     if (changed) await RefreshScene();
@@ -67,7 +69,7 @@ namespace Simpler
             bool changed = false;
             await Run(async api =>
             {
-                var r = await api.Post("model/open", new { id });
+                var r = await api.Post("model/open", new { id, others = "keep" });
                 changed = (bool?)r["changed"] ?? false;
             });
             if (changed) await RefreshScene();

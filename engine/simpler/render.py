@@ -2043,12 +2043,13 @@ def view_cache_dir():
     return d
 
 
-def view_fingerprint(max_px):
+def view_fingerprint(max_px, objects=None, extra=""):
     """What the real-time view file depends on: objects, hierarchy, meshes, materials and textures - not the
-    positions (the view receives them separately) nor the visibility. Same fingerprint = same file."""
+    positions (the view receives them separately) nor the visibility. Same fingerprint = same file.
+    (1.79.4) objects: only these (a part of the view, export_part); extra: what else the file depends on."""
     import hashlib
     from . import VERSION
-    h = hashlib.sha1(f"{VERSION}|{max_px}".encode())
+    h = hashlib.sha1(f"{VERSION}|{max_px}{('|' + extra) if extra else ''}".encode())
 
     def put(*parts):
         h.update(("|".join(str(p) for p in parts) + "\n").encode("utf-8", "replace"))
@@ -2060,7 +2061,7 @@ def view_fingerprint(max_px):
             return round(float(v), 5) if isinstance(v, (int, float)) else str(v)
 
     mats = {}
-    for ob in sorted(bpy.context.scene.objects, key=lambda o: o.name):
+    for ob in sorted(bpy.context.scene.objects if objects is None else objects, key=lambda o: o.name):
         if twins.is_twin(ob) or ob.get(INTERNAL_KEY) or ob.get("simpler_paint_model") or ob.get("simpler_paint_data"):
             continue                       # (painted pieces: drawn by the view from their model, see paint.py)
         put("ob", ob.name, ob.get(ID_KEY, ""), ob.type, ob.data.name if ob.data else "",
@@ -2473,6 +2474,28 @@ def export_part(data=None):
             return {"state": "done", "key": key}
     # textured or big: the same job as the whole view (reduced textures), on a file with these objects only
     max_px = realtime_texture_px()
+    # (1.79.4) kept: the same objects as they were (meshes, materials, textures) - the file of before, at once. A
+    # library model opened for its parts at every click on one of them: its 94 parts exported again each time, 35 s
+    cache_path = ""
+    try:
+        fp = view_fingerprint(max_px, objs, "part|" + ",".join(sorted(str(o.get(ID_KEY, "")) for o in objs)))
+        cache_path = os.path.join(view_cache_dir(), f"part_{fp}.glb")
+    except Exception as exc:  # noqa: BLE001
+        log("SIMPLER_PART", "fingerprint", exc)
+    if cache_path and os.path.isfile(cache_path):
+        try:
+            try:
+                os.link(cache_path, path)
+            except OSError:
+                import shutil
+                shutil.copyfile(cache_path, path)
+            os.utime(cache_path, None)
+            with PART["lock"]:
+                PART["jobs"][key] = {"state": "done", "path": path, "t": time.time(), "error": ""}
+            log("SIMPLER_PART", key, f"{len(objs)} objects from the cache {time.time() - t0:.2f}s", f"{os.path.getsize(path) / 1e6:.1f} MB")
+            return {"state": "done", "key": key}
+        except OSError as exc:
+            log("SIMPLER_PART", "cache", exc)
     job_dir = tempfile.mkdtemp(prefix="simpler_part_", dir=STATE.tmp)
     blend = os.path.join(job_dir, "part.blend")
     coll = bpy.data.collections.new("SimplerPart")
@@ -2508,6 +2531,8 @@ def export_part(data=None):
                                errors="replace", creationflags=flags)
             if r.returncode == 0 and os.path.isfile(tmp_out):
                 os.replace(tmp_out, path)
+                if cache_path:
+                    _part_cache_put(path, cache_path)
             else:
                 err = "\n".join(r.stdout.splitlines()[-6:]) or "export failed"
         except Exception as exc:
@@ -2521,6 +2546,28 @@ def export_part(data=None):
 
     threading.Thread(target=run, daemon=True).start()
     return {"state": "running", "key": key}
+
+
+PART_CACHE_KEEP = 8              # (1.79.4) parts of the view kept on disk (the most recently used)
+
+
+def _part_cache_put(path, cache_path):
+    """A part just exported into the cache of the views (a copy: the job's file is removed later); the oldest go."""
+    import glob
+    import shutil
+    try:
+        try:
+            os.link(path, cache_path)
+        except OSError:
+            shutil.copyfile(path, cache_path)
+        files = sorted(glob.glob(os.path.join(os.path.dirname(cache_path), "part_*.glb")), key=lambda f: os.path.getmtime(f) if os.path.exists(f) else 0.0)
+        for f in files[:-PART_CACHE_KEEP]:
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+    except OSError as exc:
+        log("SIMPLER_PART", "cache", exc)
 
 
 def part_status(key):

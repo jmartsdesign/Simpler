@@ -949,7 +949,8 @@ def _model_root(ob):
 
 
 def open_model(data):
-    """POST model/open {id}: opens the library model the piece belongs to (the others are closed). {root} or {}."""
+    """POST model/open {id, others}: opens the library model the piece belongs to (the others are closed; others
+    "keep": they stay open - the app, 1.79.4). {root} or {}."""
     ob = find(data.get("id") or "")
     root = _model_root(ob)
     if root is None:
@@ -957,7 +958,7 @@ def open_model(data):
     # (pieces of a distribution are made from its strokes: they stay as they are)
     if root.get("simpler_paint_gen") or (root.parent is not None and root.parent.get("simpler_paint")):
         return {"root": "", "changed": False}
-    changed = close_models({"keep": root.get("simpler_id", "")})["changed"]
+    changed = False if data.get("others") == "keep" else close_models({"keep": root.get("simpler_id", "")})["changed"]
     if root.get(OPEN_KEY):
         return {"root": root.get("simpler_id", ""), "changed": changed}
     model = root[MODEL_KEY]

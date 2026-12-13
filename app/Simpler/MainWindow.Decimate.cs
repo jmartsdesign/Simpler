@@ -39,11 +39,15 @@ namespace Simpler
         /// again alone; many, or pieces drawn from a library model, or the export failing: the whole view again.</summary>
         async Task ViewNewGeometry(System.Collections.Generic.List<string> geo, string why)
         {
-            bool fromLibrary = geo.Any(i => _scene.ById.TryGetValue(i, out var x) && (x.PaintModel != "" || _scene.Ancestors(x).Any(a => a.PaintModel != "")));
-            bool partial = geo.Count > 0 && geo.Count <= 500 && !fromLibrary && _webReady && !_reloading;
+            // (1.79.4) pieces drawn from a library model: their prototype changes with their geometry (proto_key) and
+            // the view swaps it, keeping the one of before until the new one is ready - nothing to export here. Before,
+            // one of them sent the WHOLE view to be prepared again
+            bool FromLibrary(string i) => _scene.ById.TryGetValue(i, out var x) && (x.PaintModel != "" || _scene.Ancestors(x).Any(a => a.PaintModel != ""));
+            var own = geo.Where(i => !FromLibrary(i)).ToList();
+            bool partial = own.Count <= 500 && _webReady && !_reloading;
             if (!partial) ForcePreviewReload("new geometry of «" + why + "»");
             await RefreshScene();
-            if (partial && !await AddPartToViewer(geo, replace: true)) { ForcePreviewReload("new geometry of «" + why + "»"); await RefreshScene(); }
+            if (partial && own.Count > 0 && !await AddPartToViewer(own, replace: true)) { ForcePreviewReload("new geometry of «" + why + "»"); await RefreshScene(); }
         }
 
         static System.Collections.Generic.List<string> Ids(JsonNode? n) =>

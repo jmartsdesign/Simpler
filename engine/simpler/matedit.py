@@ -3910,6 +3910,31 @@ def _centre_point(uv, mat, obs):
 def _centre_point_of(uv, mat, obs):
     """The middle of the part of the objects with this material (their faces with it; all, if none), in the space the
     projection reads: UV coordinates in UV mode, else world or object coordinates (at the object's size)."""
+    b = _centre_bounds(uv, mat, obs)
+    return None if b is None else [round(float(v), 6) for v in (b[0] + b[1]) / 2]
+
+
+UV_SHEET = 0.002            # (1.79.4) UVs within the square 0..1 (this much over the edge): laid out for one picture
+
+
+def _uv_one_picture(uv, mat, obs):
+    """(1.79.4) In UV mode, are the UVs of the faces with this material all inside one picture (the square 0..1)? Then
+    they were laid out for it - a scanned model and its baked textures, any model with its own texture sheet - and
+    moving the picture can only put it off its parts: it is never centred by itself. (A model of Quixel Megascans:
+    its parts in UV from 0.003 to 0.988 in height, the picture centred by itself on their middle 0.495 - moved by
+    0.0046, the handle of a drawer and its paint off each other.) UVs over the square (a texture repeated on a wall,
+    a floor) are not a sheet: those are centred as before."""
+    if (uv["mode"] if uv["mode"] in UV_MODES else "uv") != "uv":
+        return False
+    b = _centre_bounds(uv, mat, obs)
+    if b is None:
+        return False
+    return bool(min(b[0]) >= -UV_SHEET and max(b[1]) <= 1.0 + UV_SHEET)
+
+
+def _centre_bounds(uv, mat, obs):
+    """The box (lo, hi) of the part of the objects with this material in the space the projection reads (as
+    _centre_point_of), or None."""
     import numpy as np
     mode = uv["mode"] if uv["mode"] in UV_MODES else "uv"
     lo = hi = None
@@ -3955,7 +3980,7 @@ def _centre_point_of(uv, mat, obs):
         hi = b if hi is None else np.maximum(hi, b)
     if lo is None:
         return None
-    return [round(float(v), 6) for v in (lo + hi) / 2]
+    return lo, hi
 
 
 def _centre_offset(uv, point):
@@ -4023,6 +4048,9 @@ def _auto_centre(mat, current, merged, patch, obs_of):
         if not obs or len(obs) > AUTO_CENTRE_MAX:
             uv["centerAt"] = None
             return
+        if not uv.get("perPiece") and _uv_one_picture(uv, mat, obs):
+            uv["centerAt"] = None            # (1.79.4: UVs laid out for this picture: it stays where they put it)
+            return
         at = _centre_point(uv, mat, obs)
         if at is None:
             return
@@ -4045,6 +4073,8 @@ def centre_on(mat, obs):
     users = _scene_users(mat) or obs
     if len(users) > AUTO_CENTRE_MAX:
         return False
+    if not uv.get("perPiece") and _uv_one_picture(uv, mat, users):
+        return False                         # (1.79.4: UVs laid out for this picture)
     at = _centre_point(uv, mat, users)
     if at is None:
         return False
@@ -4057,6 +4087,39 @@ def centre_on(mat, obs):
     if not dirty and "simpler_lib_dirty" in mat:
         del mat["simpler_lib_dirty"]
     return True
+
+
+def upgrade_uv_sheet():
+    """(1.79.4) Opening a project: a texture centred by itself on UVs laid out for one picture (_uv_one_picture) goes
+    back where the UVs put it - its offset 0. Only when the offset is still the one of the centring (not moved by
+    hand since). Returns the materials put back."""
+    n = 0
+    for mat in list(bpy.data.materials):
+        p = params_of(mat)
+        if not p:
+            continue
+        p = _merge(DEFAULTS, p)
+        uv = p["uv"]
+        at = uv.get("centerAt")
+        if not at or uv.get("perPiece") or (uv["mode"] if uv["mode"] in UV_MODES else "uv") != "uv":
+            continue
+        if [round(float(v), 4) for v in (uv.get("offset") or [0, 0])] != [round(float(v), 4) for v in _centre_offset(uv, at)]:
+            continue                         # (moved by hand since)
+        users = _scene_users(mat)
+        if not users or len(users) > AUTO_CENTRE_MAX or not _uv_one_picture(uv, mat, users):
+            continue
+        uv["offset"], uv["centerAt"] = [0.0, 0.0], None
+        dirty = mat.get("simpler_lib_dirty")
+        try:
+            apply(mat, p)
+        except Exception as exc:  # noqa: BLE001
+            print(f"SIMPLER_MAT uv sheet {mat.name}: {exc}", flush=True)
+            continue
+        if not dirty and "simpler_lib_dirty" in mat:
+            del mat["simpler_lib_dirty"]
+        n += 1
+        print(f"SIMPLER_MAT {mat.name}: texture back where its UVs put it (it had been centred by itself)", flush=True)
+    return n
 
 
 def center(data):

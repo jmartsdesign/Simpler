@@ -183,6 +183,7 @@ def project_open(data):
     matedit.upgrade_alpha()       # projects before 1.3.3: see-through textures get the clean cut-out
     matedit.upgrade_graded()      # before 1.14.4: graded opacity maps (frosted glass, lamp shades) cut into speckles
     matedit.upgrade_uv_offset()   # before 1.32.1: UV offset different between the view and the path tracing
+    matedit.upgrade_uv_sheet()    # (1.79.4) a texture centred by itself on UVs laid out for it: back in place
     decals.upgrade()              # before 1.36.3: decals not cut to their box (copies faded in path tracing)
     try:
         decals.report()               # (diagnosis: decals not seen in the real-time view)

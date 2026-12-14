@@ -9999,6 +9999,42 @@ function updateScaleBar(now) {
 // the same code finds it ready. (A few hundred programs at most: GPU memory is no problem.)
 const PROG_KEEP_MAX = 900;
 let _progKept = 0;
+// (1.79.4) the first time three.js draws with a program it reads its messages, its uniforms (one question to the
+// card for each: hundreds for a material with lights and shadows) and its attributes - questions that wait for the
+// card to finish what it was given. With the shaders prepared in the background all that was left to the first frame
+// that draws them: «slow frame: 3803 ms, 0 new shaders, 900 draws» after a scene with 60 new shaders (14/12), 10 s
+// with 1180 draws (13/12). Read here instead, after the preparation and a few at a time (the page stays alive), and
+// counted when it happens inside a frame all the same (FIRSTUSE: in the line of the slow frame).
+const FIRSTUSE = { n: 0, ms: 0 };
+function watchPrograms() {
+  const list = renderer && renderer.info && renderer.info.programs;
+  if (!list || list.length === watchPrograms.seen) return;
+  watchPrograms.seen = list.length;
+  for (const pr of list) {
+    if (pr._read || pr._watched || typeof pr.getUniforms !== 'function') continue;
+    pr._watched = true;
+    const g = pr.getUniforms;
+    pr.getUniforms = function () {
+      if (pr._read) return g.call(pr);
+      const t = performance.now();
+      const r = g.call(pr);
+      pr._read = true; pr.getUniforms = g;
+      if (watchPrograms.inFrame) { FIRSTUSE.n++; FIRSTUSE.ms += performance.now() - t; }
+      return r;
+    };
+  }
+}
+async function readPrograms() {
+  watchPrograms();
+  const list = (renderer.info.programs || []).filter((pr) => !pr._read && typeof pr.isReady === 'function');
+  let n = 0, t = performance.now();
+  const t0 = t;
+  for (const pr of list) {
+    try { if (pr._read || !pr.program || !pr.isReady()) continue; pr.getUniforms(); pr.getAttributes(); n++; } catch (err) { /* (read when drawn) */ }
+    if (performance.now() - t > 12) { await new Promise((r) => setTimeout(r, 0)); t = performance.now(); }
+  }
+  return { n, ms: performance.now() - t0 };
+}
 function keepPrograms() {
   const list = renderer && renderer.info && renderer.info.programs;
   if (!list || list.length === _progKept) return;
@@ -10112,12 +10148,13 @@ function prepareShaders(why) {
   } catch (err) { viewLog('shaders of the empty lines: ' + err); }
   HELPERPREP.pend.clear();               // (prepared with the whole view)
   _inCompile = false;
-  p.catch((err) => viewLog('shaders: ' + err)).then(() => {
+  let firstRead = { n: 0, ms: 0 };
+  p.catch((err) => viewLog('shaders: ' + err)).then(() => readPrograms().then((r) => { firstRead = r; }, () => {})).then(() => {
     shaderPrep.busy = false;
     warmOutline();
     try { keepPrograms(); } catch (err) { viewLog('programs kept: ' + err); }
     const n1 = renderer.info.programs ? renderer.info.programs.length : 0;
-    if (n1 > n0 || performance.now() - t0 > 300) viewLog(`shaders ready in ${Math.round(performance.now() - t0)} ms (${n1 - n0} new): ${why}`);
+    if (n1 > n0 || performance.now() - t0 > 300) viewLog(`shaders ready in ${Math.round(performance.now() - t0)} ms (${n1 - n0} new${firstRead.n ? ', ' + firstRead.n + ' read in ' + Math.round(firstRead.ms) + ' ms' : ''}): ${why}`);
     // (14/11) why a shader was made AGAIN for a state seen before: the start of the key of the first new program (lights, shadows,
     // tone, fog…) in app.log - the next log says which part changes, instead of guessing
     if (n1 - n0 >= 8) { try { const pr = renderer.info.programs[n0]; viewLog('new shaders key: ' + String(pr && pr.cacheKey).replace(/\s+/g, ' ').slice(0, 420)); } catch { } }
@@ -10425,6 +10462,7 @@ function tick() {
       }
       if (!helpersReady()) { invalidate(120); return; }     // (1.88.182: a new line, its shader not ready yet)
       foliageShadows();
+      watchPrograms(); FIRSTUSE.n = 0; FIRSTUSE.ms = 0; watchPrograms.inFrame = true;
       const _p0 = renderer.info.programs ? renderer.info.programs.length : 0, _r0 = performance.now();
       const _before = renderer.info.programs ? renderer.info.programs.slice() : [];
       const _shUp = renderer.shadowMap.enabled && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate);
@@ -10441,6 +10479,7 @@ function tick() {
       // (a frame that blocks the page: how long, and whether three.js had to prepare new shaders - a new light, a
       // new kind of material: in app.log, for the slow clicks)
       const _rms = performance.now() - _r0;
+      watchPrograms.inFrame = false;
       if (renderer.info.programs && renderer.info.programs.length > _p0) shaderPrep.empty = 0;   // (a real new shader: checked again first)
       if (_rms > 1500) {
         // (1.78.4) which shaders were made inside the frame: their kinds, for the next slow click in app.log
@@ -10457,7 +10496,8 @@ function tick() {
                 + `, ${renderer.info.memory.textures} textures, ${renderer.info.memory.geometries} geometries`
                 + ` · new in this frame: ${renderer.info.memory.geometries - _g0} geometries, ${renderer.info.memory.textures - _t0} textures`
                 + ` · sent to the card ${Math.round(_gpuUp.ms)} ms (${_gpuUp.tex} texture uploads, ${_gpuUp.buf} buffers ${_gpuUp.mb.toFixed(0)} MB, ${_gpuUp.mip} mipmaps)`
-                + ` · shadow maps ${Math.round(_gpuUp.shadowMs)} ms`);
+                + ` · shadow maps ${Math.round(_gpuUp.shadowMs)} ms`
+                + (FIRSTUSE.n ? ` · ${FIRSTUSE.n} shaders drawn for the first time, read in ${Math.round(FIRSTUSE.ms)} ms` : ''));
       }
       if (_frameNewShaders && _rms > 300) {
         try { for (const l of shaderWhy(renderer.info.programs.filter((p) => !_before.includes(p)), _before)) viewLog('shader made inside a frame: ' + l); } catch (err) { viewLog('shader why: ' + err); }
@@ -10477,7 +10517,7 @@ post({ type: 'ready' });
 
 // standalone test mode: viewer.html?glb=...&engine=...
 if (params.get('test')) window.__dbg = {
-  THREE, waitDotMatrix, AE, aeExposure, gpuUp: _gpuUp, pivot, gizmo, byId, camera, orbit, lights, sector, hud, scene, renderer, fallback, lightList, LRES, lightSig,
+  THREE, waitDotMatrix, AE, aeExposure, gpuUp: _gpuUp, FIRSTUSE, watchPrograms, readPrograms, prepareShaders, pivot, gizmo, byId, camera, orbit, lights, sector, hud, scene, renderer, fallback, lightList, LRES, lightSig,
   get selection() { return selection; },
   scatter, scatterAdapt, setFrameShaders: (v) => { _frameNewShaders = !!v; },
   busyWarn, get ptWarm() { return [_wasPtOn, _ptWarm, locked, boxMode]; },

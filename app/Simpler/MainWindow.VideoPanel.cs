@@ -239,6 +239,7 @@ namespace Simpler
             {
                 var more = Theme.Button(L.F("Altri modelli ({0})…", others.Count), Theme.Kind.Ghost, L.T("Altri modelli di Krea che accettano il primo e l'ultimo fotogramma: Simpler non ne conosce il prezzo"));
                 more.MinHeight = 28; more.FontSize = 12; more.Padding = new Thickness(10, 0, 10, 0); more.Margin = new Thickness(0, 0, 6, 6);
+                more.Tag = "content";        // (1.79.4: its words change with the models - never the key of a heart)
                 more.Foreground = Theme.B(AdvancedColor);
                 more.Click += (_, __) =>
                 {

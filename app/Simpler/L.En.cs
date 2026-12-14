@@ -2154,6 +2154,8 @@ namespace Simpler
             ["Il campione si ripete a tessere: ognuna girata di un quarto a caso, così la ripetizione non si vede"] = "The sample repeats in tiles: each one turned a quarter at random, so the repetition does not show",
             ["Segui la pendenza"] = "Follow the slope",
             ["I pezzi si piegano come la superficie (sassi, erba). Spento: dritti verso l'alto anche in pendenza (alberi)"] = "The pieces tilt with the surface (stones, grass). Off: straight up even on slopes (trees)",
+            ["Solo sul materiale scelto"] = "Only on the chosen material",
+            ["Solo sul materiale «{0}». Spento: su tutto l'oggetto"] = "Only on the material «{0}». Off: on the whole object",
             ["Solo sul materiale «{0}»"] = "Only on the material «{0}»",
             ["Spento: su tutto l'oggetto"] = "Off: on the whole object",
             ["Crea un ecosistema"] = "Create an ecosystem",

@@ -1163,7 +1163,8 @@ namespace Simpler
                 a.Body.Children.Add(align);
                 if (mat != "")
                 {
-                    var only = new Toggle(L.F("Solo sul materiale «{0}»", mat), (bool?)info["onlyMaterial"] ?? true, L.T("Spento: su tutto l'oggetto"));
+                    // (1.79.4) the same words whatever the material (the key of a heart): its name in the tooltip
+                    var only = new Toggle(L.T("Solo sul materiale scelto"), (bool?)info["onlyMaterial"] ?? true, L.F("Solo sul materiale «{0}». Spento: su tutto l'oggetto", mat));
                     only.Toggled += async v => await ChangeEco(new JsonObject { ["onlyMaterial"] = v });
                     a.Body.Children.Add(only);
                 }

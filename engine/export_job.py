@@ -70,7 +70,28 @@ if part:
 else:
     # painted pieces (Distribuisci) are not in the view file: the view draws them from their model, with levels of
     # detail and GPU instancing (one copy of each model, whatever the number of pieces)
-    bpy.data.batch_remove([o for o in bpy.data.objects if o.get("simpler_paint_model") or o.get("simpler_paint_data")])
+    _gone = {o for o in bpy.data.objects if o.get("simpler_paint_model") or o.get("simpler_paint_data")}
+    # (1.79.4) an object put inside a library piece (the animated admiral dragged under the ship in the tree) is not
+    # one of its parts and stays: taken away with the root of the piece it lost its parent and with it its place - it
+    # was drawn at its place inside the ship from the origin of the world (scaled 0.01, turned), out of sight. What
+    # holds it is kept as an empty with the same place (no id: the view puts it under the node of the piece), so its
+    # place inside - and the keyframes of a skeleton, given there - stay as they are
+    _held = {}
+
+    def _holder(_o):
+        if _o not in _held:
+            _e = bpy.data.objects.new("_piece_holder", None)
+            bpy.context.scene.collection.objects.link(_e)
+            _e.parent = _holder(_o.parent) if _o.parent is not None and _o.parent in _gone else _o.parent
+            _e.matrix_parent_inverse = _o.matrix_parent_inverse.copy()
+            _e.matrix_basis = _o.matrix_basis.copy()
+            _held[_o] = _e
+        return _held[_o]
+    for _o in [o for o in bpy.data.objects if o not in _gone and o.parent is not None and o.parent in _gone]:
+        _pi = _o.matrix_parent_inverse.copy()
+        _o.parent = _holder(_o.parent)
+        _o.matrix_parent_inverse = _pi
+    bpy.data.batch_remove(list(_gone))
 # path tracing view helpers (simpler/twins.py) are not part of the scene. In one call (1.70.3): removed one by one,
 # each removal looks through all the objects - the 3,800 twins of the cathedral took 42 s of every export of the view
 bpy.data.batch_remove([o for o in bpy.data.objects if o.get("simpler_twin") or o.get("simpler_water_body") or o.get("simpler_fog_domain")

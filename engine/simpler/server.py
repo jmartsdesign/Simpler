@@ -707,6 +707,21 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
     def _handle(self, method):
+        # (1.79.4) an error inside a request dropped the connection without an answer: the view got «Failed to fetch»
+        # and the log said nothing. Now: logged, and answered as an error
+        try:
+            self._handle_inner(method)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as exc:                        # noqa: BLE001
+            import traceback
+            core.log("SIMPLER_HTTP", f"{method} {self.path[:120]} failed: {exc!r}\n{traceback.format_exc()[-1500:]}")
+            try:
+                self._json(500, {"ok": False, "error": str(exc)[:300]})
+            except Exception:                           # noqa: BLE001
+                pass
+
+    def _handle_inner(self, method):
         url = urlparse(self.path)
         if method == "GET" and url.path == "/api/frame":
             data, info = render.get_frame()

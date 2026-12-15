@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -70,8 +71,31 @@ namespace Simpler
             return tile;
         }
 
+        /// <summary>(1.79.4) The ids of the tiles of the site kept on the PC (none: an empty list).</summary>
+        static List<string> NewsIdsNow()
+        {
+            try { return SiteNews.CachedIds(SettingsDialog.Version, DateTime.Today); }
+            catch { return new List<string>(); }
+        }
+
+        /// <summary>(1.79.4) These tiles count as shown on this PC.</summary>
+        static void MarkNewsSeen(List<string> ids)
+        {
+            try
+            {
+                var s = Settings.Load();
+                var seen = SiteNews.MarkSeen(ids, s.NewsSeen);
+                if (s.NewsSeen != null && seen.SequenceEqual(s.NewsSeen)) return;
+                s.NewsSeen = seen;
+                s.Save();
+            }
+            catch (Exception ex) { AppLog.Write("site news: seen not kept: " + ex.Message); }
+        }
+
         /// <summary>A little after the start, in the background: news.json read again (with «Controlla automaticamente gli
-        /// aggiornamenti» on); when the tiles changed and the start box is open, it is drawn again.</summary>
+        /// aggiornamenti» on); when the tiles changed and the start box is open, it is drawn again. (1.79.4) A tile never
+        /// shown arrived with it and the library is still on the tab the start opened: its Home, as at the start (a
+        /// tab chosen in the meantime is left alone: the Home at the next start).</summary>
         void StartSiteNews()
         {
             if (!Settings.Load().UpdateCheck) return;
@@ -79,7 +103,20 @@ namespace Simpler
             {
                 await Task.Delay(TimeSpan.FromSeconds(10));
                 if (!await SiteNews.Refresh(SettingsDialog.Version, DateTime.Today)) return;
-                await Dispatcher.InvokeAsync(() => { if (_libraryTab == "story") RenderLibrary(); });
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    var ids = NewsIdsNow();
+                    var fresh = SiteNews.Unseen(ids, Settings.Load().NewsSeen);
+                    if (fresh.Count > 0 && (_libraryTab == "story" || _libraryTab == _libraryStartTab))
+                    {
+                        AppLog.Write("site news: new tile " + string.Join(", ", fresh) + " - the library on its Home");
+                        if (_libraryTab != "story") { _libraryTab = "story"; _libraryNewsStart = true; }
+                        if (_libraryCollapsed) SetLibraryCollapsed(false, save: false);
+                        MarkNewsSeen(ids);
+                        RenderLibrary();
+                    }
+                    else if (_libraryTab == "story") RenderLibrary();
+                });
             });
         }
     }

@@ -92,7 +92,26 @@ static class Program
         }
         catch (Exception ex) { Bad.Add("exception " + ex.GetType().Name + " " + ex.Message); }
         finally { try { Directory.Delete(SiteNews.Folder, true); } catch { } }
-        Console.WriteLine(Bad.Count == 0 ? "SITENEWS_OK the tiles of the site: by version, language and day, at most 3, safe addresses only; offline or a broken file never an error"
+        // (1.79.4) a tile never shown on this PC opens the library on its Home at the start, once: Unseen / MarkSeen
+        try
+        {
+            var none = SiteNews.Unseen(new[] { "a", "b" }, null);
+            Want(none.Count == 0, "never counted (first start after the update): the tiles there are must not count as new");
+            var seen = SiteNews.MarkSeen(new[] { "a", "b" }, null);
+            Want(string.Join(",", seen) == "a,b", "the tiles there are not marked as seen");
+            Want(SiteNews.Unseen(new[] { "a", "b" }, seen).Count == 0, "tiles already seen count as new");
+            var fresh = SiteNews.Unseen(new[] { "a", "b", "c", "c" }, seen);
+            Want(string.Join(",", fresh) == "c", "a tile published after is not new (" + string.Join(",", fresh) + ")");
+            seen = SiteNews.MarkSeen(fresh, seen);
+            Want(SiteNews.Unseen(new[] { "a", "b", "c" }, seen).Count == 0, "the new tile counts as new again after it was shown");
+            Want(SiteNews.Unseen(new[] { "b" }, seen).Count == 0, "a tile taken away from the site makes a new one");
+            var many = SiteNews.MarkSeen(Enumerable.Range(0, 300).Select(i => "t" + i), seen);
+            Want(many.Count == 200 && many[^1] == "t299", "the list of the seen tiles grows without end");
+            Console.WriteLine($"SITENEWS seen: first start {none.Count} new; after a new tile {fresh.Count} new («{string.Join(",", fresh)}»), then 0");
+        }
+        catch (Exception ex) { Bad.Add("exception " + ex.GetType().Name + " " + ex.Message); }
+        finally { try { Directory.Delete(SiteNews.Folder, true); } catch { } }
+        Console.WriteLine(Bad.Count == 0 ? "SITENEWS_OK the tiles of the site: by version, language and day, at most 3, safe addresses only; offline or a broken file never an error; a tile never shown counted as new once"
                                          : "SITENEWS_FAIL " + string.Join("; ", Bad));
         return Bad.Count == 0 ? 0 : 1;
     }

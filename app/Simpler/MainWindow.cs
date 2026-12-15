@@ -959,17 +959,32 @@ namespace Simpler
             panel.Children.Add(_libraryScroller);
             // (1.79.4) on the last tab used and folded or not as it was left (a user: «la barra è un ostacolo al lavoro»);
             // the first start of a new version on its Home, open (ShowNotesOnFirstRun marks the version as seen later)
+            // (1.79.4) a tile of the site never shown on this PC (a news published): the Home again, once, open - then the
+            // last tab chosen as before
+            var newsIds = NewsIdsNow();
             if (st.LastSeenVersion != SettingsDialog.Version)
             {
                 _libraryTab = "story";
                 _savedLibraryTab = "";              // (saved at the first RenderLibrary: the last tab is the story now)
                 SetLibraryCollapsed(false, save: st.LibraryCollapsed);
+                MarkNewsSeen(newsIds);
+            }
+            else if (SiteNews.Unseen(newsIds, st.NewsSeen) is { Count: > 0 } fresh)
+            {
+                AppLog.Write("site news: new tile " + string.Join(", ", fresh) + " - the library opens on its Home");
+                _savedLibraryTab = StartLibraryTab(st.LibraryTab);
+                _libraryTab = "story";
+                _libraryNewsStart = true;
+                SetLibraryCollapsed(false, save: false);
+                MarkNewsSeen(newsIds);
             }
             else
             {
                 _libraryTab = _savedLibraryTab = StartLibraryTab(st.LibraryTab);
                 SetLibraryCollapsed(st.LibraryCollapsed, save: false);
+                if (st.NewsSeen == null) MarkNewsSeen(newsIds);
             }
+            _libraryStartTab = _libraryTab;
             return new Border { Child = panel };
         }
 

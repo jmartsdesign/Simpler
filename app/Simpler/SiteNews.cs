@@ -137,6 +137,23 @@ namespace Simpler
         static bool UpdateCheckSafe(Uri u)
             => u.Scheme == Uri.UriSchemeHttps && u.IsDefaultPort && u.Host.ToLowerInvariant() is "www.rodluc.com" or "rodluc.com" or "github.com";
 
+        /// <summary>(1.79.4) The tiles of the site never shown on this PC (seen: the ids already shown; null - never
+        /// counted - none: the first time all of them only become «seen»).</summary>
+        public static List<string> Unseen(IEnumerable<string> ids, List<string>? seen)
+            => seen == null ? new List<string>() : ids.Where(i => i != "" && !seen.Contains(i)).Distinct().ToList();
+
+        /// <summary>(1.79.4) The list of the ids seen with these too (the last 200: the file of the site changes over the years).</summary>
+        public static List<string> MarkSeen(IEnumerable<string> ids, List<string>? seen)
+        {
+            var s = seen?.ToList() ?? new List<string>();
+            foreach (var i in ids) if (i != "" && !s.Contains(i)) s.Add(i);
+            return s.Count > 200 ? s.Skip(s.Count - 200).ToList() : s;
+        }
+
+        /// <summary>(1.79.4) The ids of the tiles kept on the PC for this version, in both languages.</summary>
+        public static List<string> CachedIds(string version, DateTime today)
+            => Cached(version, "it", today).Concat(Cached(version, "en", today)).Select(i => i.Id).Distinct().ToList();
+
         /// <summary>Where the picture of a tile is kept on the PC.</summary>
         public static string PictureFile(string url)
         {

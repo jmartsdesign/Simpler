@@ -430,7 +430,10 @@ namespace Simpler
         public double RightPanelWidth { get; set; } = 366;
         public double LibraryHeight { get; set; } = 200;     // (1.2.2; replaced by LibraryRows)
         public int LibraryRows { get; set; } = 0;              // rows of tiles in the bottom library: 1-3 (0 = not chosen yet)
-        public string LibraryTab { get; set; } = "";           // (1.79.4) the last tab of the library ("" = none yet: the story)
+        public string LibraryTab { get; set; } = "";
+        // (1.79.4) the ids of the tiles of the site already shown on this PC (null: never counted - the ones there are now
+        // count as seen, no Home for them); a tile not in the list opens the library on its Home at the start, once
+        public System.Collections.Generic.List<string>? NewsSeen { get; set; }           // (1.79.4) the last tab of the library ("" = none yet: the story)
         public bool LibraryCollapsed { get; set; }              // (1.79.4) the library folded to the row of its menus
         public System.Collections.Generic.List<string> CollapsedSections { get; set; } = new();   // (no longer used: 1.17.7)
         public System.Collections.Generic.List<string> OpenAdvanced { get; set; } = new();        // (no longer used: 1.17.7)

@@ -107,9 +107,9 @@ namespace Simpler
         }
 
         /// <summary>The web view process crashed (usually out of memory on huge scenes): restart it and show the last view again.</summary>
-        void OnViewerFailed(CoreWebView2ProcessFailedKind kind)
+        void OnViewerFailed(CoreWebView2ProcessFailedKind kind, string detail = "")
         {
-            AppLog.Write("viewer process failed: " + kind + (_reloading ? " (while preparing the view)" : ""));
+            AppLog.Write("viewer process failed: " + kind + (_reloading ? " (while preparing the view)" : "") + detail);
             if (kind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
             {
                 // only busy (e.g. loading a big scene while the computer is under load): it usually recovers by
@@ -124,7 +124,70 @@ namespace Simpler
                 try { _web.CoreWebView2?.Reload(); } catch { }
                 return;
             }
+            if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                // (1.79.4) the whole WebView2 is gone (its browser process: a crash, the memory, an update of WebView2 or
+                // of the driver of the card): its page cannot be reloaded - before, the view stayed empty until Simpler
+                // was started again. A new WebView2 in its place, the last view shown again
+                _ = RestartViewerAfterBrowserExit();
+                return;
+            }
             Status(L.T("Il visualizzatore 3D si è chiuso inaspettatamente: ") + kind, true);
+        }
+
+        bool _browserGone;
+        readonly System.Collections.Generic.List<DateTime> _browserRestarts = new();
+
+        /// <summary>(1.79.4) A new WebView2 in place of the one whose browser process exited, started as at the opening
+        /// (StartViewer); the page, once ready, shows the last view again (_recovering, as after a crash of the page).
+        /// At most 3 times in 5 minutes: then the user is asked to save and start Simpler again.</summary>
+        async Task RestartViewerAfterBrowserExit()
+        {
+            var now = DateTime.Now;
+            _browserRestarts.RemoveAll(t => (now - t).TotalMinutes > 5);
+            if (_browserRestarts.Count >= 3)
+            {
+                AppLog.Write("viewer: the browser process exited again - not started a fourth time in 5 minutes");
+                Status(L.T("Il visualizzatore 3D si è chiuso più volte di seguito: salva il progetto e riavvia Simpler"), true);
+                return;
+            }
+            _browserRestarts.Add(now);
+            Status(L.T("Il visualizzatore 3D si è chiuso: lo riavvio…"), true);
+            _webReady = false;
+            _recovering = true;
+            try
+            {
+                await Task.Delay(500);
+                var old = _web;
+                int at = Math.Max(0, _viewport.Children.IndexOf(old));
+                var fresh = new Microsoft.Web.WebView2.Wpf.WebView2 { DefaultBackgroundColor = old.DefaultBackgroundColor, Visibility = old.Visibility };
+                _viewport.Children.Remove(old);
+                try { old.Dispose(); } catch { }
+                _web = fresh;
+                _viewport.Children.Insert(Math.Min(at, _viewport.Children.Count), fresh);
+                await StartViewer();
+                AppLog.Write("viewer: a new WebView2 started after the browser process exited");
+            }
+            catch (Exception ex)
+            {
+                _recovering = false;
+                AppLog.Write("viewer: not started again after the browser process exited: " + ex.Message);
+                Status(L.T("Il visualizzatore 3D non è ripartito: salva il progetto e riavvia Simpler"), true);
+            }
+        }
+
+        /// <summary>(1.79.4) What WebView2 says about a process that failed - why, its exit code, which process, the file
+        /// that failed (its name only: never a folder of the user) - and the memory of the PC at that moment: in
+        /// app.log and in the diagnostics, so that a report says the cause.</summary>
+        static string ViewerFailDetail(CoreWebView2ProcessFailedEventArgs e)
+        {
+            var parts = new System.Collections.Generic.List<string>();
+            try { parts.Add("reason " + e.Reason); } catch { }
+            try { parts.Add("exit code " + e.ExitCode); } catch { }
+            try { if (!string.IsNullOrWhiteSpace(e.ProcessDescription)) parts.Add("process " + e.ProcessDescription); } catch { }
+            try { if (!string.IsNullOrWhiteSpace(e.FailureSourceModulePath)) parts.Add("module " + System.IO.Path.GetFileName(e.FailureSourceModulePath)); } catch { }
+            try { if (Ram() is { } r) parts.Add($"memory {(r.total - r.used) / 1e9:0.0} GB free of {r.total / 1e9:0.0} GB"); } catch { }
+            return parts.Count > 0 ? " · " + string.Join(", ", parts) : "";
         }
     }
 }

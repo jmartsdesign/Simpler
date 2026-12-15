@@ -22,6 +22,8 @@ namespace Simpler
         Button? _libraryFold;
         FrameworkElement? _libraryResizer, _libraryCrumbRow;
         string _savedLibraryTab = "";
+        bool _libraryNewsStart;              // (1.79.4) the library is on its Home for a new tile of the site
+        string _libraryStartTab = "";        // (1.79.4) the tab the start opened (the news read a little later: still there, the Home)
 
         static bool LibraryTabExists(string id) => id == "story" || LibraryMenus.Any(m => m.id == id);
 
@@ -31,6 +33,10 @@ namespace Simpler
         /// <summary>The tab shown is kept for the next start (not the search: its results are of the moment).</summary>
         void RememberLibraryTab()
         {
+            // (1.79.4) the Home opened at the start for a new tile of the site is not a choice of the user: the tab
+            // chosen before stays the one of the next start, until another tab is chosen
+            if (_libraryNewsStart && _libraryTab == "story") return;
+            _libraryNewsStart = false;
             if (_libraryTab == _savedLibraryTab || _libraryTab == "search" || !LibraryTabExists(_libraryTab)) return;
             _savedLibraryTab = _libraryTab;
             var s = Settings.Load();

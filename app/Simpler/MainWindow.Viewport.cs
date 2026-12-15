@@ -323,7 +323,7 @@ namespace Simpler
             _web.AllowExternalDrop = false;
             core.SetVirtualHostNameToFolderMapping("simpler.local", webFolder, CoreWebView2HostResourceAccessKind.Allow);
             core.WebMessageReceived += (_, e) => OnWebMessage(e.WebMessageAsJson);
-            core.ProcessFailed += (_, e) => OnViewerFailed(e.ProcessFailedKind);
+            core.ProcessFailed += (_, e) => OnViewerFailed(e.ProcessFailedKind, ViewerFailDetail(e));
             core.Navigate("https://simpler.local/viewer.html?lang=" + L.Lang);
         }
 

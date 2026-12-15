@@ -180,6 +180,7 @@ def project_open(data):
     render.far_clip()             # (1.76.20) a project saved with the old far clip of the camera (1 km)
     scene_ops.close_models()      # (a model left open for its parts is drawn from its prototype again)
     scene_ops.repair_decals()     # (decals hidden inside a library model by 1.28.0-1.28.6)
+    scene_ops.repair_foreign()    # (1.79.4: animated models made parts of a library piece by closing it)
     matedit.upgrade_alpha()       # projects before 1.3.3: see-through textures get the clean cut-out
     matedit.upgrade_graded()      # before 1.14.4: graded opacity maps (frosted glass, lamp shades) cut into speckles
     matedit.upgrade_uv_offset()   # before 1.32.1: UV offset different between the view and the path tracing

@@ -421,6 +421,28 @@ def _below(o):
     return out
 
 
+def model_parts(root):
+    """(1.79.4) The root of a library piece and the parts of its model under it - not another object put inside it
+    (dragged under it in the tree: an animated admiral on a ship). That one is an object of the scene of its own, drawn
+    by the view as such: in the prototype of the piece too it was drawn twice in the real-time view (one copy still,
+    where it was when the prototype was made); the path tracing had it once. The parts carry the mark of their model
+    (MODEL_KEY of paint.py, set by tag_pieces and when an opened model is closed); lights and cameras of the model its
+    «simpler_lib_part». A skeleton and what it moves are never parts (tag_pieces refuses models with bones): an
+    animated model marked by an older close of the model is still left out. A root without the mark: everything under
+    it, as before."""
+    mid = root.get("simpler_paint_model")
+    if not mid:
+        return [root] + list(_below(root))
+    out, todo = [root], list(_KIDS.get(root, ()) if _KIDS is not None else root.children)
+    while todo:
+        c = todo.pop()
+        if (c.get("simpler_paint_model") != mid and c.get("simpler_lib_part") != mid) or c.type == "ARMATURE":
+            continue                    # (another object, and what is under it; a skeleton is never of a library piece)
+        out.append(c)
+        todo.extend(_KIDS.get(c, ()) if _KIDS is not None else c.children)
+    return out
+
+
 def proto_key(root):
     """What the real-time view draws for a library piece (paint.py, prototypes): its parts, where they are inside it,
     their geometry and materials, hidden parts. Two pieces with the same key look the same; a piece changed in the
@@ -429,7 +451,7 @@ def proto_key(root):
     h = hashlib.sha1()
     inv = root.matrix_world.inverted_safe()
     rows = []
-    for o in [root] + list(_below(root)):
+    for o in model_parts(root):
         if o.get("simpler_trashed") or o.get(INTERNAL_KEY) or o.type not in PIECE_TYPES:
             continue
         parts = [o.type, int(o.hide_render)]

@@ -1023,7 +1023,8 @@ def _proto_mats(src):
     reached the prototype only when it was already loaded."""
     from .materials import realtime_params
     out = {}
-    for o in [src] + list(src.children_recursive):
+    from .core import model_parts
+    for o in model_parts(src):               # (1.79.4: not an object put inside the piece)
         if o.get("simpler_trashed") or o.type != "MESH":
             continue
         for sl in o.material_slots:
@@ -1048,6 +1049,14 @@ def _rest_now(model_id, saved):
         if rest is not None and len(rest) == 16:
             return {"rest": [float(v) for v in rest], "base": [float(v) for v in (ob.get("simpler_paint_base") or (0.0, 0.0, 0.0))]}
     return {}
+
+
+def proto_objects(src):
+    """(1.79.4) What goes in the prototype of a library piece: its parts (core.model_parts) - an object put inside the
+    piece in the tree is not one of them (the view draws it by itself: it came out twice)."""
+    from .core import PIECE_TYPES, model_parts
+    return [o for o in model_parts(src) if not o.get(INTERNAL_KEY) and not o.get("simpler_trashed")
+            and o.type in PIECE_TYPES and not o.hide_render]
 
 
 def proto(data):
@@ -1111,9 +1120,8 @@ def proto(data):
     coll = bpy.data.collections.new("SimplerPart")
     try:
         from .core import PIECE_TYPES
-        for o in [src] + list(src.children_recursive):
-            if not o.get(INTERNAL_KEY) and not o.get("simpler_trashed") and o.type in PIECE_TYPES and not o.hide_render:
-                coll.objects.link(o)
+        for o in proto_objects(src):
+            coll.objects.link(o)
         bpy.data.libraries.write(blend, {coll}, path_remap="ABSOLUTE", compress=False)
     finally:
         bpy.data.collections.remove(coll)

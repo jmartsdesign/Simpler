@@ -379,6 +379,7 @@ def set_parent(obj_id, parent_id):
     return {}
 
 
+FOREIGN_KEY = "simpler_open_foreign"     # (1.79.4) on an opened model: ids of the objects inside it not of the model
 ORDER_KEY = "simpler_order"
 
 
@@ -962,6 +963,12 @@ def open_model(data):
     if root.get(OPEN_KEY):
         return {"root": root.get("simpler_id", ""), "changed": changed}
     model = root[MODEL_KEY]
+    from .core import model_parts
+    parts = set(model_parts(root))
+    # (1.79.4) the objects put inside the piece that are not of its model (an animated admiral on a ship): remembered,
+    # so that closing the model does not make them parts of it (in its prototype: drawn twice by the view, one still)
+    root[FOREIGN_KEY] = [o.get(ID) for o in root.children_recursive
+                         if o not in parts and o.parent in parts and o.get(ID) and not o.get(INTERNAL_KEY)]
     for o in [root] + list(root.children_recursive):      # (deleted ones too: undo brings them back)
         if MODEL_KEY in o:
             del o[MODEL_KEY]
@@ -979,8 +986,17 @@ def close_models(data=None):
         model = root[OPEN_KEY]
         del root[OPEN_KEY]
         _free_decals(root)
-        for o in [root] + [c for c in root.children_recursive if not c.get(INTERNAL_KEY)]:
-            o[MODEL_KEY] = model           # (pieces added inside meanwhile, a copy of a part, belong to it too)
+        foreign = set(root.get(FOREIGN_KEY) or [])
+        if FOREIGN_KEY in root:
+            del root[FOREIGN_KEY]
+        todo = [root]
+        while todo:
+            o = todo.pop()
+            if o is not root and ((o.get(ID) and o.get(ID) in foreign) or o.type == "ARMATURE"):
+                continue                   # (1.79.4: an object put inside before it was opened stays its own)
+            if o is root or not o.get(INTERNAL_KEY):
+                o[MODEL_KEY] = model       # (pieces added inside meanwhile, a copy of a part, belong to it too)
+            todo.extend(o.children)
         changed = True
     return {"changed": changed}
 
@@ -999,6 +1015,22 @@ def _free_decals(root):
         if MODEL_KEY in d:
             del d[MODEL_KEY]
         decals.apply(d)
+
+
+def repair_foreign():
+    """(1.79.4) Projects where closing a library model made an animated model put inside it a part of it (its
+    skeleton and what it moves got the mark of the model): the view drew it from the prototype, still, and not as
+    itself. The mark taken away (a library piece never has bones: paint.tag_pieces)."""
+    n = 0
+    for arm in [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]:
+        for o in [arm] + list(arm.children_recursive):
+            if MODEL_KEY in o:
+                del o[MODEL_KEY]
+                n += 1
+    if n:
+        from .core import log
+        log("SIMPLER_REPAIR", f"{n} objects of animated models inside library pieces are their own again")
+    return n
 
 
 def repair_decals():

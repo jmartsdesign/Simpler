@@ -10,6 +10,9 @@
   html { background: #0b1220; }
   html, body { margin: 0; height: 100%; overflow: hidden; font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; user-select: none; }
   #view { position: absolute; inset: 0; }
+  /* (16/12) a project being opened: the view covered until the new scene is read (viewer.js, openingOn) */
+  #opening { display: none; position: absolute; inset: 0; background: #0b1220; pointer-events: none; }
+  #opening.on { display: block; }
   canvas { display: block; width: 100%; height: 100%; outline: none; }
   /* the path-traced picture lies UNDER the 3D canvas: while it is shown the canvas is transparent, with only the
      selection outline drawn on it */

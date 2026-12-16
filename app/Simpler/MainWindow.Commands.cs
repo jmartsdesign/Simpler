@@ -224,6 +224,9 @@ namespace Simpler
             var missingTex = new List<string>();
             var emptyTex = new List<string>();
             var savedWith = "";
+            // (16/12) the old scene leaves the view now (and the view is covered) instead of staying there while the new
+            // one is read: «openEnd» at the end takes the cover away if no new reading of the view is on the way
+            if (_webReady) SendToWeb(new { type = "openStart" });
             await Run(async api =>
             {
                 // (the engine looks for textures not where they were also in the folders pointed to before)
@@ -246,8 +249,10 @@ namespace Simpler
             SetSelectionRaw("");
             _scene = new SceneModel();
             await PushViewportSize();
-            // the framing saved with the project is kept: "frame everything" only for projects without one
-            if (hasView) ForcePreviewReload("open");
+            // the framing saved with the project is kept: "frame everything" only for projects without one; the view is
+            // read again in any case (16/12: it was emptied at «openStart» - also an open that failed gets back what
+            // the engine has)
+            ForcePreviewReload("open");
             await RefreshScene(hasView ? null : "");
             await Run(async api =>
             {
@@ -268,6 +273,7 @@ namespace Simpler
             if (_rightPanel is "material" or "materials" or "paint") await ShowRightPanel("");
             else if (_rightPanel != "") await ShowRightPanel(_rightPanel);
             HideTask();
+            if (_webReady) SendToWeb(new { type = "openEnd" });
             WarnNewerProject(savedWith);
             _pauseCalc = false; _snowHidden = false;      // (the engine opens a project with both off)
             RenderLightenBox();

@@ -111,7 +111,28 @@ static class Program
         }
         catch (Exception ex) { Bad.Add("exception " + ex.GetType().Name + " " + ex.Message); }
         finally { try { Directory.Delete(SiteNews.Folder, true); } catch { } }
-        Console.WriteLine(Bad.Count == 0 ? "SITENEWS_OK the tiles of the site: by version, language and day, at most 3, safe addresses only; offline or a broken file never an error; a tile never shown counted as new once"
+        // («primo piano») a tile flagged «featured» opens its page by itself once per PC: only a page inside Simpler
+        try
+        {
+            var fj = @"{""schema"":1,""items"":[
+              {""id"":""plain"",""title"":""P"",""thumb"":""p.jpg"",""url"":""p.html"",""order"":1},
+              {""id"":""big"",""title"":""B"",""thumb"":""b.jpg"",""url"":""b.html"",""order"":2,""featured"":true},
+              {""id"":""web"",""title"":""W"",""thumb"":""w.jpg"",""url"":""https://github.com/lucarodolfi1970/Simpler"",""order"":3,""featured"":true},
+              {""id"":""odd"",""title"":""O"",""thumb"":""o.jpg"",""url"":""o.html"",""order"":4,""featured"":""yes""}
+            ]}";
+            var fi = SiteNews.Pick(fj, "1.79.4", "it", day);
+            Want(fi.Count == 3 && fi.Single(i => i.Id == "big").Featured, "the flag «featured» is not read");
+            Want(!fi.Single(i => i.Id == "plain").Featured, "a tile without the flag is in primo piano");
+            Want(!fi.Single(i => i.Id == "web").Featured, "a page in the browser opens by itself");
+            var first = SiteNews.FeaturedToOpen(fi, null);
+            Want(first?.Id == "big", "the tile in primo piano is not opened the first time");
+            var opened = SiteNews.MarkSeen(new[] { "big" }, null);
+            Want(SiteNews.FeaturedToOpen(fi, opened) == null, "the tile in primo piano opens again after it was opened");
+            Want(SiteNews.FeaturedToOpen(SiteNews.Pick(fj.Replace(@",""featured"":true", ""), "1.79.4", "it", day), null) == null, "a file without the flag opens a page");
+            Console.WriteLine($"SITENEWS primo piano: opens «{first?.Id}», then {(SiteNews.FeaturedToOpen(fi, opened)?.Id ?? "nothing")}");
+        }
+        catch (Exception ex) { Bad.Add("exception " + ex.GetType().Name + " " + ex.Message); }
+        Console.WriteLine(Bad.Count == 0 ? "SITENEWS_OK the tiles of the site: by version, language and day, at most 3, safe addresses only; offline or a broken file never an error; a tile never shown counted as new once; a tile in primo piano opens by itself once"
                                          : "SITENEWS_FAIL " + string.Join("; ", Bad));
         return Bad.Count == 0 ? 0 : 1;
     }

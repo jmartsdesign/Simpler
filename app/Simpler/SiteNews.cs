@@ -32,6 +32,7 @@ namespace Simpler
             public string Id = "", Title = "", Picture = "", Page = "";
             public int Order;
             public bool Inside;          // the page opens in the space of the view (rodluc.com/simpler/inapp/); else in the browser
+            public bool Featured;        // (1.79.4) «Primo piano»: its page opens by itself the first time this PC has the tile
         }
 
         public static string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Simpler", "news");
@@ -126,7 +127,10 @@ namespace Simpler
                     int order = 1000 + n;
                     try { if (o["order"] is JsonValue ov) order = ov.GetValue<int>(); } catch { }
                     var id = Text(o["id"], lang);
-                    outp.Add(new Item { Id = id == "" ? "item" + n : id, Title = title, Picture = pic.AbsoluteUri, Page = page.AbsoluteUri, Order = order, Inside = inside });
+                    // («featured»: only a page that opens inside Simpler - a browser never opens by itself)
+                    bool featured = false;
+                    try { featured = inside && o["featured"] is JsonValue fv && fv.TryGetValue<bool>(out var fb) && fb; } catch { }
+                    outp.Add(new Item { Id = id == "" ? "item" + n : id, Title = title, Picture = pic.AbsoluteUri, Page = page.AbsoluteUri, Order = order, Inside = inside, Featured = featured });
                 }
                 catch { }
             }
@@ -153,6 +157,11 @@ namespace Simpler
         /// <summary>(1.79.4) The ids of the tiles kept on the PC for this version, in both languages.</summary>
         public static List<string> CachedIds(string version, DateTime today)
             => Cached(version, "it", today).Concat(Cached(version, "en", today)).Select(i => i.Id).Distinct().ToList();
+
+        /// <summary>(1.79.4) The tile «in primo piano» to open by itself now: the first (in order) whose page was never opened
+        /// by itself on this PC (opened: those ids; null - none yet). Null: nothing to open.</summary>
+        public static Item? FeaturedToOpen(IEnumerable<Item> items, List<string>? opened)
+            => items.FirstOrDefault(i => i.Featured && i.Id != "" && (opened == null || !opened.Contains(i.Id)));
 
         /// <summary>Where the picture of a tile is kept on the PC.</summary>
         public static string PictureFile(string url)

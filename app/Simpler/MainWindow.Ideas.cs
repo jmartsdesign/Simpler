@@ -144,13 +144,15 @@ namespace Simpler
             Msg.Show(this, L.T(page.Unreachable) + ". " + L.T("Riprova più tardi."), "Simpler", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
-        async Task OpenSitePage(SitePage page)
+        /// <summary>The page in the space of the view. -> it opened. (1.79.4) quiet: a site that does not answer is only written
+        /// in the log (a tile «in primo piano» opened by itself: no window for a page the user did not ask).</summary>
+        async Task<bool> OpenSitePage(SitePage page, bool quiet = false)
         {
-            if (_ideasOpening || _webEnv == null) return;
+            if (_ideasOpening || _webEnv == null) return false;
             // ( with the free models open) another page of the site replaces the open one
             if (_ideasPanel != null)
             {
-                if (_ideasPageLog == page.Log) return;
+                if (_ideasPageLog == page.Log) return true;
                 CloseIdeas();
             }
             _ideasPageLog = page.Log;
@@ -162,7 +164,7 @@ namespace Simpler
                 bool up;
                 try { using var r = await IdeasHttp.GetAsync(PageStart(page), HttpCompletionOption.ResponseHeadersRead); up = r.IsSuccessStatusCode; }
                 catch (Exception ex) { AppLog.Write(page.Log + ": site not reachable (" + ex.GetType().Name + ")"); up = false; }
-                if (!up) { IdeasUnreachable(page); return; }
+                if (!up) { if (quiet) CloseIdeas(); else IdeasUnreachable(page); return false; }
 
                 var bar = new DockPanel { Background = Theme.B(Theme.Raised), Height = 38 };
                 var back = Theme.Button(L.T("× Torna alla scena"), Theme.Kind.Primary, L.T(page.Back));
@@ -213,11 +215,13 @@ namespace Simpler
                 core.Navigate(PageStart(page));
                 Status(L.T(page.Opened));
                 AppLog.Write(page.Log + ": opened");
+                return true;
             }
             catch (Exception ex)
             {
                 AppLog.Write(page.Log + ": " + ex.Message);
-                IdeasUnreachable(page);
+                if (quiet) CloseIdeas(); else IdeasUnreachable(page);
+                return false;
             }
             finally { _ideasOpening = false; }
         }

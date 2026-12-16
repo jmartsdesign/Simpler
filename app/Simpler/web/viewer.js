@@ -2797,6 +2797,29 @@ const graveyard = new Map();
 let locked = false;   // a long operation is running in the app: no picking, no gizmo
 let lockedByWindow = false;   // (only a library window open: locked, but nothing is working - no «Occupato»)
 
+// (16/12) opening a project: the old scene leaves the view at once and the view is covered (the colour of the page)
+// until the new scene is read - before, the old one stayed in front of the user for the whole opening
+const OPENING = { el: null, timer: 0, pending: false };
+function openingOn() {
+  clearScene();
+  selectionHelpers.forEach((h) => scene.remove(h)); selectionHelpers = []; attachGizmos(null);
+  releaseAll();
+  if (!OPENING.el) {
+    OPENING.el = document.createElement('div');
+    OPENING.el.id = 'opening';
+    document.getElementById('view').appendChild(OPENING.el);
+  }
+  OPENING.el.classList.add('on');
+  OPENING.pending = false;
+  clearTimeout(OPENING.timer);
+  OPENING.timer = setTimeout(openingOff, 180000);      // (never covered for good)
+}
+function openingOff() {
+  clearTimeout(OPENING.timer);
+  OPENING.pending = false;
+  if (OPENING.el) OPENING.el.classList.remove('on');
+}
+
 function clearScene() {
   for (const id of [...lights.keys()]) removeLight(id);
   scatterReset();
@@ -2832,6 +2855,7 @@ async function loadScene(url, big) {
       post({ type: 'log', text: 'scene not read (attempt ' + attempt + ' of ' + LOAD_TRIES.length + '): ' + err });
       if (attempt >= LOAD_TRIES.length) {
         setBusy('');
+        openingOff();
         post({ type: 'error', message: tr('Anteprima non caricata: ') + err });
         return;
       }
@@ -2873,6 +2897,7 @@ async function loadScene(url, big) {
   applySelection(selection, primary);
   setBusy('');
   prepareShaders(tr('Preparazione della vista 3D'));   // build all shaders now (in the background), not at the first frame
+  openingOff();
   post({ type: 'loaded', objects: byId.size, meshes, ms: Math.round(performance.now() - t0) });
   _sceneOnce = true;               // (from now on the messages are timed: see onMessage)
   clearTimeout(loadScene.diag); loadScene.diag = setTimeout(() => viewDiag('20 s after loading'), 20000);
@@ -7004,7 +7029,8 @@ function onMessage(msg) {
     case 'terrainSculptFlush': terrainSculptCommit(); break;
     case 'dirtPaint': if (msg.info) DIRT.pending.shift(); else DIRT.pending = []; dirtFetch(msg.info || null); break;
     case 'dirtRefresh': DIRT.asked = false; dirtAsk(); break;
-    case 'load': loadScene(msg.url, !!msg.big).then(() => { if (typeof msg.frame === 'string') frameSelection(msg.frame ? [msg.frame] : []); }); break;
+    case 'load': if (OPENING.el && OPENING.el.classList.contains('on')) OPENING.pending = true;
+    loadScene(msg.url, !!msg.big).then(() => { if (typeof msg.frame === 'string') frameSelection(msg.frame ? [msg.frame] : []); }); break;
     case 'sync':
       lastSync = msg.objects || [];
       applySync(lastSync);
@@ -7034,6 +7060,8 @@ function onMessage(msg) {
     case 'setCamera': setCamera(msg.view); break;
     case 'mode': setRealistic(!!msg.realistic); break;
     case 'releaseAll': releaseAll(); break;
+    case 'openStart': openingOn(); break;
+    case 'openEnd': if (!OPENING.pending) openingOff(); break;
     case 'redraw': viewDiag('before «Ridisegna la vista»'); releaseAll(); break;
     case 'touchpad': touchpadPan = !!msg.on; break;
     case 'busy': case 'task': working.owner = false; setBusy(msg.text, msg.fraction ?? null, msg.detail || ''); break;

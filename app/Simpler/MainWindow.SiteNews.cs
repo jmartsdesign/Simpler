@@ -63,12 +63,45 @@ namespace Simpler
             {
                 e.Handled = true;
                 AppLog.Write("site news: open " + it.Id);
-                if (!it.Inside) { UpdateCheck.Open(it.Page); return; }
-                await OpenSitePage(new SitePage(it.Page, "/simpler/inapp/", it.Title, NewsIcon, "Apro la pagina…",
-                    "«Torna alla scena» chiude la pagina", "Chiude la pagina e torna alla vista con la scena",
-                    "La pagina non è raggiungibile ora", "news " + it.Id, Array.Empty<string>()));
+                await OpenNewsItem(it, false);
             };
             return tile;
+        }
+
+        /// <summary>The page of a tile: in the space of the view, or in the browser. (1.79.4) auto: opened by itself (a tile
+        /// «in primo piano»): only inside Simpler, and quietly when the site does not answer. -> it opened.</summary>
+        async Task<bool> OpenNewsItem(SiteNews.Item it, bool auto)
+        {
+            if (!it.Inside) { if (!auto) UpdateCheck.Open(it.Page); return !auto; }
+            return await OpenSitePage(new SitePage(it.Page, "/simpler/inapp/", it.Title, NewsIcon, "Apro la pagina…",
+                "«Torna alla scena» chiude la pagina", "Chiude la pagina e torna alla vista con la scena",
+                "La pagina non è raggiungibile ora", "news " + it.Id, Array.Empty<string>()), auto);
+        }
+
+        /// <summary>(1.79.4) A tile «in primo piano» (the flag of the admin page of the site: an important fix, a major release)
+        /// opens its page by itself the first time this PC has it - as if clicked - once: the news a user could ignore by
+        /// not clicking. It waits for Simpler to be free (no work, no dialog, no final render, no other page open) up to a
+        /// minute; a site that does not answer: tried again at the next start.</summary>
+        async Task OpenFeaturedNews()
+        {
+            SiteNews.Item? it;
+            try { it = SiteNews.FeaturedToOpen(SiteNews.Cached(SettingsDialog.Version, L.Lang == "en" ? "en" : "it", DateTime.Today), Settings.Load().NewsFeaturedOpened); }
+            catch { return; }
+            if (it == null) return;
+            for (int i = 0; i < 30 && (IsBusy || _finalRendering || DialogBlocker() != null || _ideasPanel != null || _ideasOpening); i++)
+                await Task.Delay(2000);
+            if (IsBusy || _finalRendering || DialogBlocker() != null || _ideasPanel != null || _ideasOpening)
+            { AppLog.Write("site news: «primo piano» " + it.Id + " not opened, Simpler busy: at the next start"); return; }
+            AppLog.Write("site news: «primo piano» " + it.Id + " opens by itself");
+            if (!await OpenNewsItem(it, true)) return;
+            try
+            {
+                var s = Settings.Load();
+                s.NewsFeaturedOpened = SiteNews.MarkSeen(new[] { it.Id }, s.NewsFeaturedOpened);
+                s.Save();
+            }
+            catch (Exception ex) { AppLog.Write("site news: «primo piano» not kept: " + ex.Message); }
+            MarkNewsSeen(new List<string> { it.Id });
         }
 
         /// <summary>(1.79.4) The ids of the tiles of the site kept on the PC (none: an empty list).</summary>
@@ -98,11 +131,14 @@ namespace Simpler
         /// tab chosen in the meantime is left alone: the Home at the next start).</summary>
         void StartSiteNews()
         {
-            if (!Settings.Load().UpdateCheck) return;
+            bool check = Settings.Load().UpdateCheck;
             _ = Task.Run(async () =>
             {
                 await Task.Delay(TimeSpan.FromSeconds(10));
-                if (!await SiteNews.Refresh(SettingsDialog.Version, DateTime.Today)) return;
+                // (1.79.4) a tile «in primo piano»: also from the file already on the PC (updates not checked, offline)
+                bool changed = check && await SiteNews.Refresh(SettingsDialog.Version, DateTime.Today);
+                await Dispatcher.InvokeAsync(async () => await OpenFeaturedNews()).Task.Unwrap();
+                if (!changed) return;
                 await Dispatcher.InvokeAsync(() =>
                 {
                     var ids = NewsIdsNow();

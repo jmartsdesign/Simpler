@@ -1,4 +1,4 @@
-SIMPLER 1.79.4  —  in preparation
+SIMPLER 1.79.4  —  17 December 2026
 ===================================
 
 Fixes and small improvements.
@@ -8,3 +8,27 @@ Fixes and small improvements.
 - New: the real-time view adjusts its exposure by itself when the picture is too bright.
 - Fixed: the green cones marking the pieces of a distribution still arriving were huge on small pieces seen from close; now they always have the same size on the screen.
 - Fixed: in «Optimize polygons» some models looked half transparent in the comparison window; now they look solid as in the scene.
+- Fixed: falling snowflakes could go through objects that give no shelter, for example fall inside a car; now they stay out, as the raindrops do.
+- Fixed: mirrored parts of an imported model (e.g. glTF from Sketchfab) rendered black in path tracing; now they are right, and saved projects are fixed when opened.
+- Fixed: puddles repeated in an identical pattern every «Size» metres; no longer, in the view and in path tracing, with the same amount of puddles.
+- Library less in the way: it reopens on the last tab used (Simpler's story only at the first start, and always from the Home button) and can be folded with ▾ at the left of the menus, leaving only the row of the menus; choosing a menu opens it again. The first start of a new version still opens it on Home. The search box reaches the edge and follows the width of the library.
+- Fixed: in the real-time view some textured materials stayed white (in the rain, or with SmartView on); now they always get their texture.
+- Fixed: the caustics of glasses appeared where the sun does not reach (glasses in the shade of walls and ceiling in a big scene), with patches of light on tables and plates; now a glass in the shade throws no light.
+- Fixed: with caustics on, objects with no light near them glowed (bottles, labels, liquids): the light of a glass showed on nearby objects it never reached, and on transparent liquids and mirrors. Now it shows only on the object it really lands on.
+- Fixed: caustics appeared from bottles in the shade (on a bar shelf under the ceiling): a bottle behind another looked sunlit because, after the first glass, what lay beyond was no longer checked. Now the way to the sun is followed to the end.
+- Safer caustics in every scene: after each computation Simpler rechecks some glasses the exact way and, if one is in the shade, takes its light away and writes it in the log.
+- Real-time view with big scenes: an imported model is added alone without preparing the whole view again; library models opened into their parts stay open (and opened again they arrive at once); the view tries again by itself when it cannot read the scene.
+- Textures of models with UVs made for them (Quixel Megascans, for example): no longer moved by themselves when they are put on, and the ones already moved go back in place when the project is opened.
+- Depth of field: the final image is blurred as the view is (before, with a format other than the view's, much more).
+- English interface: some messages of the engine (previews, images and textures not found, advanced materials, the export of the view) showed in Italian.
+- 3D view: no more stalls of a few seconds at the first turn with the gizmo or when new lines appear; the boxes of the sliders show whole values (a small «Offset Y» no longer shows as «-0» or cut).
+- 3D view: a new object with nothing to draw no longer makes the whole view be prepared again.
+- 3D view: fewer freezes at the first frame after loading a scene or changing materials (the prepared shaders are read before drawing).
+- Favourites: the heart of «Only on the chosen material» in the ecosystems works for any material (before, the command carried the name of the material).
+- Library: when the site has a new tile with news, at start the library opens on its Home once, then goes back to the last tab chosen.
+- Fixed: when the 3D viewer closes completely (a WebView2 failure), Simpler restarts it by itself and shows the scene again; before, the view stayed empty until Simpler was restarted.
+- Fixed: an object put inside a library model (dragged in the tree) showed twice in the real-time view, and when moved a still copy stayed behind.
+- Fixed: a model put inside a library model could end up out of place in the real-time view; an engine error on a request is written to the log.
+- New: a tile of the site marked «featured» (important news: a serious fix, a new version) opens its page by itself the first time it arrives, once per PC.
+- Fixed: opening a project, the scene before leaves the view at once, instead of staying there while the new one loads.
+- New: preview of the depth of field in the real-time view (Camera panel, «Blur preview»), and at the bottom of the view the «DOF» reminder with aperture and focus distance while it is on.

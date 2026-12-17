@@ -612,6 +612,9 @@ namespace Simpler
                         if (rids.Count > 0 && !await AddPartToViewer(rids, replace: false)) { ForcePreviewReload("new pieces"); await RefreshScene(); }
                     }
                     break;
+                case "openCamera":                 // the reminder of the depth of field clicked
+                    await ShowRightPanel("camera");
+                    break;
                 case "needReload":
                     AppLog.Write("viewer asked for a new preparation: " + ((string?)msg["reason"] ?? "?"));
                     ForcePreviewReload("viewer: " + ((string?)msg["reason"] ?? "?"));

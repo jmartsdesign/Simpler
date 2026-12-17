@@ -38,6 +38,10 @@
   #smartView { display: none; padding: 6px 10px; border-radius: 8px; background: rgba(10,18,34,.85); border: 1px solid #6e4a1e;
     color: #f5a85a; font: 12px "Cascadia Mono", Consolas, monospace; pointer-events: none; white-space: nowrap; }
   #smartView.on { display: block; }
+  /* the depth of field of the camera on: a reminder above «Tempo reale» (a click opens the Camera panel) */
+  #dofOn { display: none; position: absolute; left: 0; bottom: calc(100% + 6px); padding: 6px 10px; border-radius: 8px; background: rgba(10,18,34,.85); border: 1px solid #6e5a1e;
+    color: #f2d27a; font: 12px "Cascadia Mono", Consolas, monospace; pointer-events: auto; cursor: pointer; white-space: nowrap; }
+  #dofOn.on { display: block; }
   #badge { max-width: 70vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #fps { position: absolute; right: 12px; bottom: 12px; padding: 4px 8px; border-radius: 7px; background: rgba(10,18,34,.72);
          border: 1px solid #1c2b47; color: #8a99b5; font: 11px "Cascadia Mono", Consolas, monospace; pointer-events: none; white-space: nowrap; }
@@ -125,7 +129,7 @@
 <div id="busyWarn"><span id="busyTitle"></span><small id="busyWhat"></small></div>
 <div id="benchNote"><span id="benchTitle"></span><small id="benchWhat"></small><button id="benchExit"></button></div>
 <div id="scale" class="hidden"><span class="label"></span><div class="line"></div></div>
-<div id="bottombar"><div id="badge">Tempo reale</div><div id="snowHidden"></div><div id="smartView"></div><div id="task"><span id="taskText"></span><div id="taskBar"><div id="taskFill"></div></div><span id="taskPct"></span><span id="taskDetail"></span></div></div>
+<div id="bottombar"><div id="badge">Tempo reale</div><div id="snowHidden"></div><div id="smartView"></div><div id="dofOn"></div><div id="task"><span id="taskText"></span><div id="taskBar"><div id="taskFill"></div></div><span id="taskPct"></span><span id="taskDetail"></span></div></div>
 <div id="toolbar"></div>
 <div id="viewbar"></div>
 <div id="hud"></div>

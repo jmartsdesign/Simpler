@@ -32,6 +32,11 @@ namespace Simpler
                 shiftX = (double?)view["shiftX"] ?? 0,
                 shiftY = (double?)view["shiftY"] ?? 0,
                 aspect = FormatAspect((string?)view["format"] ?? ""),
+                // the depth of field on: a reminder in the view (viewer.js dofBadge), and its blur there when chosen
+                dof = (bool?)view["dof"] ?? false,
+                fstop = (double?)view["fstop"] ?? 2.8,
+                focus = (double?)view["focus"] ?? 100,
+                dofPreview = Settings.Load().DofPreview,
             });
         }
 
@@ -95,6 +100,15 @@ namespace Simpler
                 focusBtn.Margin = new Thickness(0, 0, 0, 12);
                 focusBtn.Click += (_, __) => { SendToWeb(new { type = "pickFocus" }); Status(L.T("Clicca nella vista il punto da mettere a fuoco")); };
                 d.Children.Add(focusBtn);
+                // the blur in the real-time view: off unless chosen (it costs time at every frame)
+                var dofPrev = new Toggle(L.T("Anteprima sfocatura"), Settings.Load().DofPreview,
+                    L.T("Sfoca anche la vista in tempo reale, in modo approssimato, per vedere che cosa resterà nitido. Gizmo, percorsi e selezione restano nitidi. Rallenta un po' la vista"));
+                dofPrev.Toggled += v =>
+                {
+                    var st = Settings.Load(); st.DofPreview = v; st.Save();
+                    if (_renderSettings["view"] is JsonObject pv) SendCameraOptions(pv);
+                };
+                d.Children.Add(dofPrev);
                 d.Children.Add(CamSlider(L.T("Distanza di fuoco"), "focus", V("focus", 100), 1, 100000, true, "0.#", "cm", L.T("Distanza dalla fotocamera del piano nitido")));
                 d.Children.Add(CamSlider(L.T("Apertura"), "fstop", V("fstop", 2.8), 0.7, 32, true, "0.#", "f/", L.T("f/1.4 = sfocato molto, f/16 = quasi tutto nitido. Sugli oggetti piccoli la sfocatura è molto forte")));
                 var da = Advanced(d, "dof");

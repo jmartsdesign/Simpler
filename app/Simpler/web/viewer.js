@@ -1593,6 +1593,7 @@ const host = window.chrome && window.chrome.webview ? window.chrome.webview : nu
 const params = new URLSearchParams(location.search);
 const LANG = (params.get('lang') || 'it').startsWith('en') ? 'en' : 'it';
 const EN = {
+  'Profondità di campo accesa: nel render finale ciò che è lontano dal fuoco è sfocato. Un clic apre il pannello Camera': 'Depth of field on: in the final render what is far from the focus is blurred. A click opens the Camera panel',
   'Caricamento della vista 3D…': 'Loading the 3D view…', 'Preparazione dei modelli per la vista…': 'Preparing the models for the view…', 'Preparazione della vista 3D…': 'Preparing the 3D view…',
   'materiali e texture': 'materials and textures', '{0} di {1} MB': '{0} of {1} MB', '{0} di {1}': '{0} of {1}', 'Anteprima non caricata: ': 'Preview not loaded: ', 'di nuovo': 'again',
   'No': 'Off', 'Media': 'Medium', 'Alta': 'High', 'Ultra': 'Ultra', 'Ombre': 'Shadows',
@@ -6698,6 +6699,124 @@ function fxApply() {
     renderer.setRenderTarget(null);
   }
 }
+// ------------------------------------------------------------------ (1.88.196) preview of the depth of field
+// The real-time view does not blur; with «Anteprima sfocatura» on (Camera panel, off unless chosen) and the depth of
+// field of the camera on, it does, as an approximation: how far each point of the picture is from the camera (a pass
+// of the depth of the scene), and from that how wide its circle of confusion is with the f-stop, the focal length of
+// the view and the focus of the camera (as Cycles: aperture f/N, the 36 mm sensor) - the picture is spread over that
+// circle. The helpers (gizmo, paths, the camera drawn, the boxes of the selection, brushes, pins, icons of lights) are
+// hidden for the scene and drawn again after the blur: they stay sharp. Not with SmartView, the clay view, the path
+// tracing in the view or while a video of the view is made.
+const DOFP = { on: false, depthRT: null, colorTex: null, quad: null, scene: new THREE.Scene(), mats: {}, depthMat: null, hidden: [] };
+function dofPreviewActive() {
+  return !!(DOFP.on && DOFV.on && !_smartOn && !boxMode && !realistic);
+}
+function dofHelpers() {
+  // the helpers on screen: the groups of the overlays (by name, not by userData.helper, that also marks real things as
+  // the snow on the objects) and the icons of the lights and probes inside the objects
+  const top = [pivot, sector, brush, areaRoot, waitDots, SCULPT.line, ...gizmos.map((g) => g.getHelper()), ...selectionHelpers];
+  const out = [];
+  for (const o of top) if (o && o.visible && !out.includes(o)) out.push(o);
+  for (const L of lights.values()) for (const h of [L.sprite, L.helper, L.glow]) if (h && h.visible && !out.includes(h)) out.push(h);
+  return out;
+}
+function dofHide() { DOFP.hidden = dofHelpers(); for (const o of DOFP.hidden) o.visible = false; }
+function dofMaterials(taps) {
+  taps = taps || 48;
+  if (DOFP.mats[taps]) return DOFP.mats[taps];
+  if (!DOFP.depthMat) {
+    DOFP.depthMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
+    DOFP.depthMat.userData.smartCheap = true;
+  }
+  const mat = DOFP.mats[taps] = new THREE.ShaderMaterial({
+    defines: { TAPS: taps },
+    uniforms: { tColor: { value: null }, tDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, near: { value: 0.1 }, far: { value: 1000 },
+      focus: { value: 1 }, k: { value: 0 }, maxR: { value: 24 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `uniform sampler2D tColor; uniform sampler2D tDepth; uniform vec2 uRes; uniform float near; uniform float far;
+      uniform float focus; uniform float k; uniform float maxR; varying vec2 vUv;
+      float lin(vec2 uv){ float z = texture2D(tDepth, uv).x; return near * far / max(1e-6, far - z * (far - near)); }
+      float coc(vec2 uv){ float d = lin(uv); return min(maxR, k * abs(d - focus) / max(d, 1e-4)); }
+      void main(){
+        vec3 c = texture2D(tColor, vUv).rgb;
+        float c0 = coc(vUv);
+        if (c0 < 0.5) { gl_FragColor = vec4(c, 1.0); return; }
+        vec3 acc = c; float ws = 1.0;
+        for (int i = 0; i < TAPS; i++) {
+          float fi = float(i) + 0.5;
+          float r = sqrt(fi / float(TAPS)) * c0, a = fi * 2.39996323;
+          vec2 o = vec2(cos(a), sin(a)) * r;
+          vec2 uv = vUv + o / uRes;
+          float ct = coc(uv);
+          // (a sharp point next to a blurred one does not spread over it: a sample counts as far as its own circle reaches)
+          float w = clamp(ct - r + 1.0, 0.0, 1.0);
+          acc += texture2D(tColor, uv).rgb * w; ws += w;
+        }
+        gl_FragColor = vec4(acc / ws, 1.0);
+      }`,
+    depthTest: false, depthWrite: false,
+  });
+  if (!DOFP.quad) {
+    DOFP.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+    DOFP.quad.frustumCulled = false;
+    DOFP.scene.add(DOFP.quad);
+  }
+  return mat;
+}
+function dofApply(final) {
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  const W = size.x, H = size.y;
+  // (the widest circle: 2.5% of the long side - in the view at most 32 pixels, with its 48 samples)
+  const maxR = final ? Math.max(4, 0.025 * Math.max(W, H)) : Math.max(4, Math.min(32, 0.025 * Math.max(W, H)));
+  const m = dofMaterials(final ? Math.max(64, Math.min(256, Math.ceil(Math.PI * maxR * maxR / 30 / 16) * 16)) : 48);
+  DOFP.quad.material = m;
+  if (!DOFP.colorTex || DOFP.colorTex.image.width !== W || DOFP.colorTex.image.height !== H) {
+    if (DOFP.colorTex) DOFP.colorTex.dispose();
+    DOFP.colorTex = new THREE.FramebufferTexture(W, H);
+    DOFP.colorTex.minFilter = DOFP.colorTex.magFilter = THREE.LinearFilter;
+  }
+  if (!DOFP.depthRT) DOFP.depthRT = new THREE.WebGLRenderTarget(W, H, { depthTexture: new THREE.DepthTexture(W, H), samples: 0 });
+  if (DOFP.depthRT.width !== W || DOFP.depthRT.height !== H) DOFP.depthRT.setSize(W, H);
+  renderer.copyFramebufferToTexture(DOFP.colorTex);
+  // the depth of the scene (the helpers are hidden): the same objects, one material that writes only the depth
+  const bg = scene.background, fog = scene.fog, auto = renderer.shadowMap.autoUpdate, ac = renderer.autoClear, tm = renderer.toneMapping;
+  scene.background = null; scene.fog = null; renderer.shadowMap.autoUpdate = false;
+  scene.overrideMaterial = DOFP.depthMat;
+  try {
+    renderer.setRenderTarget(DOFP.depthRT);
+    renderer.clear(true, true, true);
+    renderer.render(scene, camera);
+  } finally {
+    scene.overrideMaterial = null; scene.background = bg; scene.fog = fog; renderer.shadowMap.autoUpdate = auto;
+    renderer.setRenderTarget(null);
+  }
+  // the circle of confusion: (f² / (N (F - f))) |d - F| / d on the sensor (36 mm across the long side), in pixels
+  const a = camera.aspect || 1, halfV = THREE.MathUtils.degToRad(camera.fov) / 2;
+  const halfLong = a >= 1 ? Math.atan(Math.tan(halfV) * a) : halfV;
+  const f = 0.018 / Math.tan(halfLong);                       // metres (the lens of the view)
+  const F = Math.max(f * 1.01, DOFV.focus * CM), N = Math.max(0.5, DOFV.fstop);
+  // (the sensor is the whole view: a picture that is a part of it - the frame of an image asked bigger - has the
+  // pixels of the whole)
+  const vo = camera.view && camera.view.enabled ? camera.view : null;
+  const px = (a >= 1 ? (vo ? W * vo.fullWidth / vo.width : W) : (vo ? H * vo.fullHeight / vo.height : H)) / 0.036;
+  const u = m.uniforms;
+  u.tColor.value = DOFP.colorTex; u.tDepth.value = DOFP.depthRT.depthTexture; u.uRes.value.set(W, H);
+  u.near.value = camera.near; u.far.value = camera.far; u.focus.value = F;
+  u.k.value = (f * f / (N * (F - f))) * px; u.maxR.value = maxR;
+  renderer.autoClear = false; renderer.toneMapping = THREE.NoToneMapping;
+  try { renderer.render(DOFP.scene, outlineCam); } finally { renderer.autoClear = ac; renderer.toneMapping = tm; }
+}
+function dofHelpersOver() {
+  // the helpers again, sharp, over the blurred picture: each drawn by itself (an icon of a light lives inside its lamp,
+  // and the lamp must not be drawn again), with the depth of the scene still in the screen
+  const shown = DOFP.hidden; DOFP.hidden = [];
+  if (!shown.length) return;
+  for (const o of shown) o.visible = true;
+  const ac = renderer.autoClear;
+  renderer.autoClear = false;
+  try { for (const o of shown) renderer.render(o, camera); } finally { renderer.autoClear = ac; }
+}
+
 const badge = document.getElementById('badge');
 // the badge text lives in a span: a thin bar under it shows the progress of long preparations
 const badgeText = document.createElement('span');
@@ -7091,7 +7210,9 @@ function onMessage(msg) {
     case 'tone': setTone(msg.s, msg.h, msg.vivid); break;
     case 'fill': setFill(msg.fraction, msg.ev); break;
     case 'fx': setFx(msg); break;
-    case 'cameraOpts': shiftX = msg.shiftX || 0; shiftY = msg.shiftY || 0; frameAspect = msg.aspect || 0; applyCameraOpts(); break;
+    case 'cameraOpts': shiftX = msg.shiftX || 0; shiftY = msg.shiftY || 0; frameAspect = msg.aspect || 0; applyCameraOpts(); dofBadge(msg);
+      if (msg.dofPreview !== undefined) DOFP.on = !!msg.dofPreview;
+      invalidate(300); break;
     case 'pickFocus': startFocusPick(); break;
     case 'dropToFloor': dropToFloor(); break;
     case 'eyedropper': eyedropping = true; renderer.domElement.style.cursor = 'crosshair'; break;
@@ -9979,6 +10100,19 @@ const scaleLabel = scaleEl.querySelector('.label'), scaleLine = scaleEl.querySel
 let _scaleAt = 0, _scaleCam = new THREE.Matrix4(), _scaleFov = 0, _scaleH = 0;
 const _scaleSeen = new THREE.Matrix4();
 let _scaleMoveAt = 0;
+// (1.88.194) «DOF · f/2.8 · 3.2 m» at the bottom while the depth of field of the camera is on: the real-time view does not
+// blur, and a render started with it forgotten came out all blurred. A click opens the Camera panel
+const DOFV = { on: false, fstop: 2.8, focus: 100, el: document.getElementById('dofOn') };
+if (DOFV.el) DOFV.el.addEventListener('click', () => post({ type: 'openCamera' }));
+function dofBadge(msg) {
+  if (!DOFV.el) return;
+  if (msg && msg.dof !== undefined) { DOFV.on = !!msg.dof; DOFV.fstop = +msg.fstop || DOFV.fstop; DOFV.focus = +msg.focus || DOFV.focus; }
+  const f = Math.round(DOFV.fstop * 10) / 10, m = DOFV.focus * CM;
+  const d = m >= 1 ? (Math.round(m * 100) / 100) + ' m' : Math.round(m * 100) + ' cm';
+  DOFV.el.textContent = `DOF · f/${f} · ${d}`;
+  DOFV.el.title = tr('Profondità di campo accesa: nel render finale ciò che è lontano dal fuoco è sfocato. Un clic apre il pannello Camera');
+  DOFV.el.classList.toggle('on', DOFV.on);
+}
 function fmtLength(m) {
   if (m >= 1000) return (m / 1000) + ' km';
   if (m >= 1) return m + ' m';
@@ -10496,12 +10630,16 @@ function tick() {
       const _shUp = renderer.shadowMap.enabled && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate);
       _gpuUp.n = _gpuUp.ms = _gpuUp.mb = _gpuUp.tex = _gpuUp.buf = _gpuUp.mip = _gpuUp.shadowMs = 0;
       const _g0 = renderer.info.memory.geometries, _t0 = renderer.info.memory.textures;
-      renderer.render(scene, camera);
+      const _dof = dofPreviewActive();
+      if (_dof) dofHide();
+      try { renderer.render(scene, camera); } catch (err) { if (_dof) dofHelpersOver(); throw err; }
       try { aeMeasure(); } catch (err) { /* (a lost context: no measure) */ }
       const _r1 = performance.now();
       _frameNewShaders = !!(renderer.info.programs && renderer.info.programs.length > _p0);
       if (_frameNewShaders) { try { keepPrograms(); } catch (err) { viewLog('programs kept: ' + err); } }
       fxApply();
+      if (_dof) { try { dofApply(); } catch (err) { viewLog('preview of the depth of field: ' + err); } }
+      if (_dof) dofHelpersOver();
       const _r2 = performance.now();
       renderOutline();
       // (a frame that blocks the page: how long, and whether three.js had to prepare new shaders - a new light, a
@@ -10545,6 +10683,7 @@ post({ type: 'ready' });
 
 // standalone test mode: viewer.html?glb=...&engine=...
 if (params.get('test')) window.__dbg = {
+  DOFV, DOFP, dofBadge, dofPreviewActive, dofHelpers,
   THREE, waitDotMatrix, AE, aeExposure, gpuUp: _gpuUp, FIRSTUSE, watchPrograms, readPrograms, prepareShaders, pivot, gizmo, byId, camera, orbit, lights, sector, hud, scene, renderer, fallback, lightList, LRES, lightSig,
   get selection() { return selection; },
   scatter, scatterAdapt, setFrameShaders: (v) => { _frameNewShaders = !!v; },

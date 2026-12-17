@@ -2549,7 +2549,7 @@
   "it": "Video tutorial nel riquadro di avvio; corrette le zone del terreno non disegnate nella vista in tempo reale.",
   "en": "Video tutorials in the start box; fixed terrain zones not drawn in the real-time view."
  },
- "1.79.4": {"icon": "fix", "it": "Cambio di Ambiente immediato con gli ecosistemi, passi nella barra, esposizione automatica della vista e due correzioni.", "en": "Immediate Ambience change with ecosystems, steps in the bar, automatic exposure of the view and two fixes."},
+ "1.79.4": {"icon": "fix", "it": "Cambio di Ambiente immediato con gli ecosistemi, caustiche dei vetri solo dove arriva la luce, vista in tempo reale più fluida con le scene grandi, libreria meno invadente e molte correzioni.", "en": "Immediate Ambience change with ecosystems, glass caustics only where the light reaches, a smoother real-time view with big scenes, a less intrusive library and many fixes."},
  "1.79.3": {
   "icon": "new",
   "it": "Render finale «Express» più veloce, import dei file SketchUp (.skp), caustiche del vetro più corrette e più rapide, pulsante Home e molte correzioni.",

@@ -1142,6 +1142,8 @@ namespace Simpler
             ["Sfocatura (profondità di campo)"] = "Blur (depth of field)",
             ["Mette a fuoco un punto e sfoca il resto, come una vera fotocamera"] = "Focuses on one point and blurs the rest, like a real camera",
             ["Metti a fuoco con un clic"] = "Click to focus",
+            ["Anteprima sfocatura"] = "Blur preview",
+            ["Sfoca anche la vista in tempo reale, in modo approssimato, per vedere che cosa resterà nitido. Gizmo, percorsi e selezione restano nitidi. Rallenta un po' la vista"] = "Blurs the real-time view too, approximately, to see what will stay sharp. Gizmo, paths and selection stay sharp. Slows the view down a little",
             ["Poi clicca nella vista il punto che deve essere nitido"] = "Then click the point in the view that must be sharp",
             ["Clicca nella vista il punto da mettere a fuoco"] = "Click the point to focus on in the view",
             ["Distanza di fuoco"] = "Focus distance",

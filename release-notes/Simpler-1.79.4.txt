@@ -1,4 +1,4 @@
-SIMPLER 1.79.4  —  in preparazione
+SIMPLER 1.79.4  —  17 dicembre 2026
 ===================================
 
 Correzioni e piccole migliorie.
@@ -8,3 +8,27 @@ Correzioni e piccole migliorie.
 - Novità: la vista in tempo reale regola da sola l'esposizione quando l'immagine è troppo chiara.
 - Corretto: i coni verdi che segnano i pezzi in arrivo di una distribuzione erano enormi sui pezzi piccoli visti da vicino; ora hanno sempre la stessa misura sullo schermo.
 - Corretto: in «Ottimizza poligoni» alcuni modelli sembravano mezzi trasparenti nella finestra del confronto; ora si vedono pieni come nella scena.
+- Corretto: i fiocchi di neve che cadono potevano attraversare gli oggetti che non fanno riparo, ad esempio cadere dentro un'auto; ora restano fuori, come le gocce di pioggia.
+- Corretto: le parti specchiate di un modello importato (es. glTF da Sketchfab) uscivano nere nel path tracing; ora sono giuste, e i progetti già salvati si correggono all'apertura.
+- Corretto: le pozzanghere si ripetevano a schema identico ogni «Dimensione» metri; ora no, nella vista e nel path tracing, con la stessa quantità di pozzanghere.
+- Libreria meno invadente: si riapre sull'ultima scheda usata (la storia di Simpler solo al primo avvio, e sempre dal pulsante Home) e si può chiudere con ▾ a sinistra dei menu, lasciando solo la riga dei menu; scegliendo un menu si riapre. Al primo avvio di una versione nuova si apre comunque su Home. La casella di ricerca arriva fino al bordo e segue la larghezza della libreria.
+- Corretto: nella vista in tempo reale alcuni materiali con texture restavano bianchi (sotto la pioggia, o con SmartView acceso); ora prendono sempre la loro texture.
+- Corretto: le caustiche dei bicchieri comparivano anche dove il sole non arriva (bicchieri all'ombra di pareti e soffitto in una scena grande), con macchie di luce sui tavoli e sui piatti; ora un bicchiere all'ombra non proietta luce.
+- Corretto: con le caustiche accese oggetti senza luce vicina apparivano luminosi (bottiglie, etichette, liquidi): la luce di un vetro compariva su oggetti vicini dove non era arrivata, e sui liquidi trasparenti e gli specchi. Ora si vede solo sull'oggetto dove arriva davvero.
+- Corretto: comparivano caustiche di bottiglie all'ombra (sul ripiano di un bar sotto il soffitto): una bottiglia dietro un'altra sembrava al sole perché, attraversato il primo vetro, non si guardava più oltre. Ora il percorso verso il sole è seguito fino in fondo.
+- Caustiche più sicure in ogni scena: dopo ogni calcolo Simpler ricontrolla in modo esatto alcuni vetri e, se uno risulta all'ombra, toglie la sua luce e lo scrive nel registro.
+- Vista in tempo reale con scene grandi: un modello importato viene aggiunto da solo senza preparare di nuovo tutta la vista; i modelli della libreria aperti nei loro pezzi restano aperti (e riaperti arrivano subito); la vista riprova da sola se non riesce a leggere la scena.
+- Texture dei modelli con UV fatte per loro (ad esempio Quixel Megascans): non vengono più spostate da sole quando le si mette, e quelle già spostate tornano a posto all'apertura del progetto.
+- Profondità di campo: l'immagine finale è sfocata come la vista (prima, con un formato diverso da quello della vista, molto di più).
+- Interfaccia in inglese: alcuni messaggi del motore (anteprime, immagini e texture non trovate, materiali avanzati, esportazione della vista) apparivano in italiano.
+- Vista 3D: niente più blocchi di qualche secondo al primo giro con il gizmo o quando compaiono linee nuove; le caselle dei cursori mostrano i valori interi (un piccolo «Sposta Y» non appare più come «-0» o tagliato).
+- Vista 3D: un oggetto nuovo senza niente da disegnare non fa più preparare di nuovo tutta la vista.
+- Vista 3D: meno blocchi al primo fotogramma dopo il caricamento di una scena o un cambio di materiali (gli shader preparati vengono letti prima di disegnare).
+- Preferiti: il cuore di «Solo sul materiale scelto» negli ecosistemi vale per qualunque materiale (prima il comando portava il nome del materiale).
+- Libreria: se sul sito c'è un riquadro nuovo con una novità, all'avvio la libreria si apre sulla Home una volta, poi torna all'ultima scheda scelta.
+- Corretto: se il visualizzatore 3D si chiude del tutto (errore di WebView2), Simpler lo riavvia da solo e mostra di nuovo la scena; prima la vista restava vuota fino al riavvio di Simpler.
+- Corretto: un oggetto messo dentro un modello della libreria (trascinato nell'albero) compariva due volte nella vista in tempo reale, e spostandolo ne restava una copia ferma.
+- Corretto: un modello messo dentro un modello della libreria poteva finire fuori posto nella vista in tempo reale; un errore del motore su una richiesta viene scritto nel log.
+- Nuovo: un riquadro del sito segnato «in primo piano» (notizie importanti: una correzione grave, una nuova versione) apre la sua pagina da solo la prima volta che arriva, una volta per PC.
+- Corretto: aprendo un progetto la scena di prima sparisce subito, invece di restare nella vista mentre si carica quella nuova.
+- Nuovo: anteprima della profondità di campo nella vista in tempo reale (pannello Camera, «Anteprima sfocatura»), e in basso nella vista l'avviso «DOF» con apertura e distanza di fuoco quando è accesa.

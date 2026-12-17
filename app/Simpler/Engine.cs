@@ -421,6 +421,7 @@ namespace Simpler
         public string LightPrevShadows { get; set; } = "alta"; // the shadows to go back to after «Ombre spente»
         // (1.75.9) SmartView: the view is not computed again by itself; the shadows off while it is on
         public bool SmartView { get; set; } = false;
+        public bool DofPreview { get; set; } = false;     // the blur of the depth of field in the real-time view
         public string SmartPrevShadows { get; set; } = "";     // the shadows SmartView switched off ("" = it did not)
         public string Language { get; set; } = "";          // "it" | "en" ("" = from Windows)
         public string LastSeenVersion { get; set; } = "";

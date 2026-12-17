@@ -157,7 +157,7 @@ def generate(st, cam):
 def _not_inside(P, cam, far):
     """(08/12) The flakes not inside or under what the weather hits near the camera - as the raindrops
     (raindrops._surface: every visible mesh seen from above, also those that do not shelter, a car). Before, only the
-    shelter map kept them out: a car had snow falling inside it (Luca: «i fiocchi non penetrino negli oggetti»)."""
+    shelter map kept them out: a car had snow falling inside it."""
     import numpy as np
     from .raindrops import _surface, SPLASH_FAR
     try:

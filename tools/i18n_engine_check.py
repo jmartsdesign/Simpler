@@ -12,9 +12,12 @@ eng = os.environ.get("SIMPLER_ENGINE") or os.path.join(os.path.dirname(os.path.a
 d = os.path.join(eng, "simpler")
 src = open(os.path.join(d, "i18n.py"), encoding="utf-8").read()
 EN = None
+PT = None
 for n in ast.parse(src).body:
     if isinstance(n, ast.Assign) and any(getattr(x, "id", "") == "EN" for x in n.targets):
         EN = ast.literal_eval(n.value)
+    if isinstance(n, ast.Assign) and any(getattr(x, "id", "") == "PT" for x in n.targets):
+        PT = ast.literal_eval(n.value)
 miss = {}
 for f in sorted(glob.glob(os.path.join(d, "*.py"))):
     try:
@@ -26,7 +29,9 @@ for f in sorted(glob.glob(os.path.join(d, "*.py"))):
             a = n.args[0]
             if isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value not in (EN or {}):
                 miss.setdefault(a.value, set()).add(os.path.basename(f))
-print(f"I18NENGINE {len(EN or {})} texts with English; without: {len(miss)}")
+            if isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value not in (PT or {}):
+                miss.setdefault(a.value, set()).add(os.path.basename(f) + " (pt)")
+print(f"I18NENGINE {len(EN or {})} texts with English, {len(PT or {})} with Portuguese; without: {len(miss)}")
 for k, v in sorted(miss.items())[:20]:
     print(f"  {k!r} ({', '.join(sorted(v))})")
 print("I18NENGINE_OK" if not miss else "I18NENGINE_FAIL " + "; ".join(sorted(miss)[:6]))

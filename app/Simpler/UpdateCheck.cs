@@ -87,7 +87,7 @@ namespace Simpler
         {
             var st = Settings.Load();
             var version = SettingsDialog.Version;
-            var info = await Ask(Endpoint, version, L.Lang, st.UpdateChannel).ConfigureAwait(false);
+            var info = await Ask(Endpoint, version, L.Lang == "pt" ? "en" : L.Lang, st.UpdateChannel).ConfigureAwait(false);
             if (info == null) return null;
             var s = Settings.Load();
             s.UpdateLastCheck = DateTime.UtcNow.ToString("o");

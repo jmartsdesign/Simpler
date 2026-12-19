@@ -50,7 +50,7 @@ namespace Simpler
         static readonly Geometry RoadmapIcon = Geometry.Parse("M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15 M15 6v15");
         // the copy of the site's
         // roadmap made for Simpler by tools/make_inapp_roadmap.py: no menu, no links; the folder /simpler/inapp/ holds only these pages
-        static SitePage RoadmapPage => new("https://www.rodluc.com/simpler/inapp/roadmap-" + (L.Lang == "en" ? "en" : "it") + ".html",
+        static SitePage RoadmapPage => new("https://www.rodluc.com/simpler/inapp/roadmap-" + (L.Lang == "it" ? "it" : "en") + ".html",
             "/simpler/inapp/", "Roadmap di Simpler", RoadmapIcon, "Apro la roadmap…",
             "Roadmap: «Torna alla scena» la chiude", "Chiude la roadmap e torna alla vista con la scena",
             "La roadmap non è raggiungibile ora", "roadmap", Array.Empty<string>());
@@ -59,7 +59,7 @@ namespace Simpler
         // (same folder /simpler/inapp/). The videos are on rodluc.com and play in the page; the full screen button of a
         // video takes the whole screen (SiteFullScreen)
         static readonly Geometry PlayIcon = Geometry.Parse("M4 5h16v12H4z M10 8.5l5 2.5-5 2.5z M8 20h8");
-        static SitePage TutorialsPage => new("https://www.rodluc.com/simpler/inapp/tutorials-" + (L.Lang == "en" ? "en" : "it") + ".html",
+        static SitePage TutorialsPage => new("https://www.rodluc.com/simpler/inapp/tutorials-" + (L.Lang == "it" ? "it" : "en") + ".html",
             "/simpler/inapp/", "Video tutorial", PlayIcon, "Apro i video tutorial…",
             "Video tutorial: i video si guardano qui, anche a tutto schermo · «Torna alla scena» chiude la pagina",
             "Chiude i video tutorial e torna alla vista con la scena",
@@ -121,7 +121,7 @@ namespace Simpler
             return tile;
         }
 
-        static string PageStart(SitePage page) => $"{page.Url}?lang={(L.Lang == "en" ? "en" : "it")}&v={Uri.EscapeDataString(SettingsDialog.Version)}";
+        static string PageStart(SitePage page) => $"{page.Url}?lang={(L.Lang == "it" ? "it" : "en")}&v={Uri.EscapeDataString(SettingsDialog.Version)}";
 
         static bool IdeasInside(Uri? u, SitePage page)
             => u != null && u.Scheme == Uri.UriSchemeHttps && u.Host.ToLowerInvariant() is "www.rodluc.com" or "rodluc.com"

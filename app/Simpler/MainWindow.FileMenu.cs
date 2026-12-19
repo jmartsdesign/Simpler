@@ -221,10 +221,10 @@ namespace Simpler
 
             // ---- language
             var lang = Section(L.T("Lingua"), Icons.Globe, Theme.Accent);
-            var langs = Theme.Segmented(out var langButtons, ("Italiano", null), ("English", null));
+            var langs = Theme.Segmented(out var langButtons, ("Italiano", null), ("English", null), ("Português (PT)", null));
             langs.HorizontalAlignment = HorizontalAlignment.Left;
-            Theme.SetSegment(langButtons, L.Lang == "en" ? 1 : 0);
-            string[] ids = { "it", "en" };
+            Theme.SetSegment(langButtons, L.Lang == "en" ? 1 : L.Lang == "pt" ? 2 : 0);
+            string[] ids = { "it", "en", "pt" };
             for (int i = 0; i < langButtons.Count; i++)
             {
                 var id = ids[i];
@@ -236,7 +236,7 @@ namespace Simpler
                     if (s.Language == id || (s.Language == "" && L.Lang == id)) return;
                     s.Language = id;
                     s.Save();
-                    Msg.Show(this, id == "en" ? L.T("The language will change the next time you start Simpler.") : L.T("La lingua cambierà al prossimo avvio di Simpler."),
+                    Msg.Show(this, L.T("La lingua cambierà al prossimo avvio di Simpler."),
                         "Simpler", MessageBoxButton.OK, MessageBoxImage.Information);
                 };
             }

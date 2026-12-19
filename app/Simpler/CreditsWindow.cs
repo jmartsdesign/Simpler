@@ -48,7 +48,7 @@ namespace Simpler
         }
 
         /// <summary>A file of the «credits» folder in the language of the app (English in credits/en).</summary>
-        internal static string? Load(string itName, string enName) => Load(itName, enName, L.Lang == "en");
+        internal static string? Load(string itName, string enName) => Load(itName, enName, L.Lang != "it");
 
         internal static string? Load(string itName, string enName, bool english)
         {

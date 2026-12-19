@@ -130,7 +130,7 @@ namespace Simpler
                 Footer.Children.Add(specific);
                 Footer.Children.Add(row);
             }
-            Show(L.Lang == "en");
+            Show(L.Lang != "it");
             EnableBodyScroll();
             MaxHeight = SystemParameters.WorkArea.Height * 0.9;
             Height = Math.Min(SystemParameters.WorkArea.Height * 0.9, 820);

@@ -71,7 +71,7 @@ namespace Simpler
         static string MenuTitle(string menu) => menu switch
         {
             "models" => L.T("Modelli 3D") + " ▾", "materials" => L.T("Materiali") + " ▾",
-            "decals" => (L.Lang == "en" ? "Decals" : "Decal") + " ▾", "hdri" => L.T("HDRI e sfondi"),
+            "decals" => (L.Lang == "en" ? "Decals" : L.Lang == "pt" ? "Decalques" : "Decal") + " ▾", "hdri" => L.T("HDRI e sfondi"),
             "lights" => L.T("Luci"), "aioutputs" => L.T("Elaborazioni AI"), "story" => L.T("La storia"), "favorites" => L.T("Preferiti"), "ecosystems" => L.T("Ecosistemi") + " ▾",
             "sky" => L.T("HDRI e sfondi"), "vegetation" => L.T("Vegetazione") + " ▾", "project" => L.T("Progetto") + " ▾", _ => L.T("Scene"),
         };

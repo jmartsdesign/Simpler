@@ -40,7 +40,7 @@ namespace Simpler
 
         /// <summary> The download of a pack goes through the counter of the site
         /// (download.php: it saves date, pack, version and language, nothing about who) and is sent on to the same file of the folder.</summary>
-        public static string CountedUrl(string file) => "https://www.rodluc.com/simpler/download.php?pack=" + Uri.EscapeDataString(file) + "&lang=" + (L.Lang == "en" ? "en" : "it");
+        public static string CountedUrl(string file) => "https://www.rodluc.com/simpler/download.php?pack=" + Uri.EscapeDataString(file) + "&lang=" + (L.Lang == "it" ? "it" : "en");
 
         /// <summary>The list as the site gives it; null when it is not a valid one.</summary>
         public static List<Entry>? Parse(string json)

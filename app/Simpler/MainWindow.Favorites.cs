@@ -39,7 +39,7 @@ namespace Simpler
         static string FavGroupLabel(string group)
         {
             var g = FavGroups.First(x => x.group == group);
-            return group == "decals" ? (L.Lang == "en" ? "Decals" : "Decal") : L.T(g.label);
+            return group == "decals" ? (L.Lang == "en" ? "Decals" : L.Lang == "pt" ? "Decalques" : "Decal") : L.T(g.label);
         }
         static readonly Color FavGreen = Color.FromRgb(0x6C, 0xC0, 0x5A);
 

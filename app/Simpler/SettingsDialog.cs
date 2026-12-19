@@ -28,11 +28,11 @@ namespace Simpler
 
             sp.Children.Add(Spacer(16));
             sp.Children.Add(Theme.Caption(L.T("Lingua")));
-            var langs = Theme.Segmented(out var langButtons, ("Italiano", null), ("English", null));
+            var langs = Theme.Segmented(out var langButtons, ("Italiano", null), ("English", null), ("Português (PT)", null));
             langs.HorizontalAlignment = HorizontalAlignment.Left;
             langs.Margin = new Thickness(0, 8, 0, 4);
-            Theme.SetSegment(langButtons, L.Lang == "en" ? 1 : 0);
-            string[] ids = { "it", "en" };
+            Theme.SetSegment(langButtons, L.Lang == "en" ? 1 : L.Lang == "pt" ? 2 : 0);
+            string[] ids = { "it", "en", "pt" };
             for (int i = 0; i < langButtons.Count; i++)
             {
                 var id = ids[i];
@@ -44,9 +44,7 @@ namespace Simpler
                     if (s.Language == id || (s.Language == "" && L.Lang == id)) return;
                     s.Language = id;
                     s.Save();
-                    Msg.Show(this, id == "en"
-                            ? L.T("The language will change the next time you start Simpler.")
-                            : L.T("La lingua cambierà al prossimo avvio di Simpler."),
+                    Msg.Show(this, L.T("La lingua cambierà al prossimo avvio di Simpler."),
                         "Simpler", MessageBoxButton.OK, MessageBoxImage.Information);
                 };
             }
@@ -119,7 +117,7 @@ namespace Simpler
                 if (File.Exists(file)) return file;
                 return Directory.Exists(dir) ? Directory.GetFiles(dir, "Simpler-*.txt").OrderByDescending(f => VersionKey(f)).FirstOrDefault() : null;
             }
-            if (L.Lang == "en")
+            if (L.Lang != "it")
             {
                 var en = Path.Combine(folder, "en", $"Simpler-{version}.txt");
                 if (File.Exists(en)) return en;

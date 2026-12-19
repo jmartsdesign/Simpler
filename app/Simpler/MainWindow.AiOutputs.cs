@@ -299,7 +299,7 @@ namespace Simpler
         void RenderAiOutputs()
         {
             if (_aiOutFolder is not ("images" or "videos")) _aiOutFolder = "";
-            string Label(string f) => f == "videos" ? (L.Lang == "en" ? "AI videos" : "Video AI") : L.T("Immagini AI");
+            string Label(string f) => f == "videos" ? (L.Lang == "en" ? "AI videos" : L.Lang == "pt" ? "Vídeos de IA" : "Video AI") : L.T("Immagini AI");
             if (_aiOutFolder == "")
             {
                 // the two folders of Simpler: red like its other fixed folders, no menu (not renamed, moved or deleted)

@@ -21,7 +21,7 @@ namespace Simpler
         {
             var outp = new List<FrameworkElement>();
             List<SiteNews.Item> items;
-            try { items = SiteNews.Cached(SettingsDialog.Version, L.Lang == "en" ? "en" : "it", DateTime.Today); }
+            try { items = SiteNews.Cached(SettingsDialog.Version, L.Lang == "it" ? "it" : "en", DateTime.Today); }
             catch { return outp; }
             foreach (var it in items) outp.Add(NewsTile(it));
             return outp;
@@ -85,7 +85,7 @@ namespace Simpler
         async Task OpenFeaturedNews()
         {
             SiteNews.Item? it;
-            try { it = SiteNews.FeaturedToOpen(SiteNews.Cached(SettingsDialog.Version, L.Lang == "en" ? "en" : "it", DateTime.Today), Settings.Load().NewsFeaturedOpened); }
+            try { it = SiteNews.FeaturedToOpen(SiteNews.Cached(SettingsDialog.Version, L.Lang == "it" ? "it" : "en", DateTime.Today), Settings.Load().NewsFeaturedOpened); }
             catch { return; }
             if (it == null) return;
             for (int i = 0; i < 30 && (IsBusy || _finalRendering || DialogBlocker() != null || _ideasPanel != null || _ideasOpening); i++)

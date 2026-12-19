@@ -41,7 +41,7 @@ namespace Simpler
             return _summaries;
         }
 
-        static string SummaryOf(string version) => Summaries().TryGetValue(version, out var s) ? (L.Lang == "en" ? s.en : s.it) : "";
+        static string SummaryOf(string version) => Summaries().TryGetValue(version, out var s) ? (L.Lang == "it" ? s.it : s.en) : "";
 
         static (Geometry icon, Color color) ThemeIcon(string version)
         {
@@ -399,7 +399,7 @@ namespace Simpler
             var lines = text.Replace("\r", "").Split('\n').ToList();
             int en = lines.FindIndex(l => l.Contains("(English)"));
             if (en < 0) return string.Join("\n", lines.Skip(2));
-            if (L.Lang == "en") return string.Join("\n", lines.Skip(en + 2));
+            if (L.Lang != "it") return string.Join("\n", lines.Skip(en + 2));
             return string.Join("\n", lines.Take(en).Skip(2));
         }
 

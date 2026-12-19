@@ -14,7 +14,7 @@ namespace Simpler
     public sealed partial class MainWindow
     {
         // (20/11) the official site in the language of Simpler: English or Italian
-        static string SiteUrl => "https://www.rodluc.com/simpler/" + (L.Lang == "en" ? "en" : "it") + "/index.html";
+        static string SiteUrl => "https://www.rodluc.com/simpler/" + (L.Lang == "it" ? "it" : "en") + "/index.html";
 
         Border? _storyBox;
         TextBlock? _storyBody, _storyFoot;

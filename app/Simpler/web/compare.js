@@ -46,7 +46,7 @@ const sides = {
 };
 let wireOn = false, framed = false, dirty = true, lastDraw = 0;
 
-const fmt = (n) => n.toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'it-IT');
+const fmt = (n) => n.toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : (document.documentElement.lang === 'pt' ? 'pt-PT' : 'it-IT'));
 
 function triangles(root) {
   let n = 0;

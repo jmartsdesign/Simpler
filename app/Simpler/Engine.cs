@@ -423,7 +423,7 @@ namespace Simpler
         public bool SmartView { get; set; } = false;
         public bool DofPreview { get; set; } = false;     // the blur of the depth of field in the real-time view
         public string SmartPrevShadows { get; set; } = "";     // the shadows SmartView switched off ("" = it did not)
-        public string Language { get; set; } = "";          // "it" | "en" ("" = from Windows)
+        public string Language { get; set; } = "";          // "it" | "en" | "pt" ("" = from Windows)
         public string LastSeenVersion { get; set; } = "";
         // (1.75.28) the license agreement accepted: "version|date" ("" = never; another version = asked again)
         public string LicenseAccepted { get; set; } = "";
